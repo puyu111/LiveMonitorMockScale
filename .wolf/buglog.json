@@ -1,1193 +1,2131 @@
 [
-  {
-    "date": "2026-10-31",
-    "error_message": "out/风云T7_20260826_11_02/seg7/frames：标注图上的「分隔冒号」青框大量标错 —— 抖音手机版（douyin_app）实测约 75% 的行，框整体右偏 10~25px、圈在正文首字上（用户报「冒号识别错误，且是大量错误」）。",
-    "root_cause": "两条叠加：① colon_box_by_pixels 的「孤立」判据要求冒号左右 3px 内没有其它文字块，而抖音打码昵称 `恬***` 的半角星号右沿正好离冒号 3px ⇒ 整类真冒号被判成噪声，pixel 返回 None；② 退回 colon_box_in_row 按**字数等分**插值，块内 `***` 是半角（8px）、汉字是全角（17px），把冒号系统性往右推（实测中位 +21px）。",
-    "fix": "livepipe/parsing/ocr/colon.py：① 插值改按字符宽度加权（全角 1 / 半角 0.55，_char_weight），中位误差 21px→8px；② colon_box_by_pixels 新增 hint 参数，给了插值位置就先在 ±40px 内挑最近的点对（贴着字的真冒号也认），没给 hint 时保持旧的「只认孤立点对」行为；③ 被字贴着的点对仍记为 loose，等距时优先孤立的。video_rows.py 把插值当 hint 传下去。render.py 新增 refresh_colon_box：重画时用当帧像素重算已有冒号框（只修不新增），--rows 复算旧产物也能修对，且画的和 comments.jsonl 落盘的一致。回归断言见 selftest/roi_colon.py（132 项通过）。",
-    "tags": [
-      "colon",
-      "ocr",
-      "annotation",
-      "douyin_app",
-      "frames",
-      "colon_box"
-    ],
-    "verified": {
-      "date": "2026-10-31",
-      "how": "用修好的代码以 --rows 复算 seg7 并重画：python3 livepipe/parse_live_comments.py --rows out/风云T7_20260826_11_02/seg7/rows.jsonl --panels-file out/风云T7_20260826_11_02/seg7/panels.resolved.json --badge-reread --video <17：20-18：19.mp4> --out out/风云T7_20260826_11_02/seg7（OCR 环境：/home/puyu/anaconda3/envs/vlx/bin/python）。",
-      "result": "4216 张标注图重画；5598 条唯一评论与旧产物逐条一致（除 colon_box 外无任何字段差异），等级标读数仍是 4160 条。4633 个冒号框里 4461 个左移，中位 -17px；抽样 6 张标注图逐张核对，青框都压在「昵称|正文」的分隔冒号上。"
-    }
-  },
-  {
-    "date": "2026-10-31",
-    "error_message": "out/8pro_20260810_01/seg2/frames/00025.0_roi.jpg：柠檬*、苗苗* 两行的分隔冒号青框偏右且过高（用户报「冒号识别有问题」）。整段 146 个冒号框全是按字数插值的全高框，像素法一个都没成功。",
-    "root_cause": "两层：① 这批产物是 2026-10-29 的，早于今天的冒号修复；视频号手机端的冒号是灰色（V≈130~145），旧亮度下限 150 把点对整对滤掉 ⇒ 全部退回字数插值（框高=行高 25~29px、宽 23~25px、偏右 8~17px）。② 用新代码重画后仍有 6 行落到插值：灰点只有 2×2，抗锯齿缺一个角时面积=3，而面积闸写的是 <4。",
-    "fix": "用当前代码对 seg2 复算重画（--rows + --panels-file，vlx）：livepipe/parsing/ocr/colon.py 面积闸 4→3（点对几何仍要求同列 ±2px、同宽高、竖向间隙 3~14px），selftest/roi_colon.py 增加「2×2 缺角灰点」断言（133 项通过）。结果：146 个框里 142 个变成像素框（高 12~13px）；柠檬*/苗苗* 由 [115,1047,138,1074] → [105,1057,113,1069]，紧贴冒号。剩 4 个是滚动中近不可见的灰点（V≈110、面积 1~2），保留插值。149 条唯一评论除 colon_box 外零字段差异。",
-    "tags": [
-      "colon",
-      "ocr",
-      "wechat_app",
-      "annotation",
-      "area_threshold",
-      "8pro",
-      "seg2",
-      "frames"
-    ]
-  },
-  {
-    "date": "2026-10-31",
-    "error_message": "用户改了 08-09CTCC.json 里 panels.manual 的 rect（seg1 [0,900,720,1220]、seg2 [100,900,720,1220]），重跑 python livepipe/draw_boxes.py --config ./08-09CTCC.json，panels/*.jpg 里的框没变，仍是旧 rect [0,850,720,1320]。",
-    "root_cause": "不是 bug：--config 模式的面板框来源是磁盘上的面板文件，不是配置里的 panels.manual。draw_boxes._panel_source 的优先级是 <out>/<段名>/panels.json → seg.panels_file（= <output.dir>/<段名>/panels.json）→ <段目录>/panels.resolved.json → panels.manual；而三个 segN/panels.json 已存在且是旧值。pipeline._step_panels 在 mode=manual 下又因 panels.overwrite=false 拒绝覆盖已存在文件，所以配置改动既不进面板文件也不进图。",
-    "fix": "让配置成为唯一来源：把三个 segN/panels.json 备份到 <output.dir>/_panels_backup_pre_manual/ 后删除，再跑 /home/puyu/anaconda3/envs/vlx/bin/python -m livepipe run 08-09CTCC.json --only panels（mode=manual 把配置 rect 落盘），最后重跑 draw_boxes --config。验证：新 panels.json 的 rect 与配置逐项一致；重画的图上红框实测 seg1 y=900/1220、seg2 x1=100、seg3 y=850/1320，均与配置吻合。",
-    "tags": [
-      "draw_boxes",
-      "config",
-      "panels",
-      "manual",
-      "overwrite",
-      "ctcc",
-      "workflow"
-    ]
-  },
-  {
-    "date": "2026-10-31",
-    "error_message": "按上一轮建议删掉 segN/panels.json 并用 --only panels 从配置重建后，用户又改了配置（seg2 rect → [0,880,740,1220]）直接跑 python livepipe/draw_boxes.py --config ./08-09CTCC.json，图里的框仍是旧的 —— 用户报「还是没有动态更新」。",
-    "root_cause": "流程要经两次手动同步：draw_boxes --config 只有 panels.manual 兜底，实际优先画磁盘面板文件；pipeline._step_panels 在 mode=manual 且 panels.overwrite=false 时也不刷新已存在的文件。于是「配置是唯一来源」并没有落到代码里，改配置后不删文件/重跑面板步就不生效。",
-    "fix": "让 manual 模式真正以配置为准：① draw_boxes.run_config 在 panels.mode=manual 且 panels.manual 非空时直接画配置 rect（来源标 panels.manual（配置）），面板文件落后时打警告；其他 mode 仍按面板文件优先级。② pipeline._step_panels 在 manual 下用新增的 config.manifest_drift 比对配置与面板文件，不一致就按配置重写（overwrite=true 无条件重写；locate 行为不变）。③ manifest_drift 只比配置里写了的键，文件里多出的覆盖键不算差异。④ 更新 CONFIG.md 与 4 个配置里 overwrite 注释、write_manifest 的 _note 文案。验证：seg2 配置 [0,880,740,1220] 直接 draw，实测红框 y=880/1220、x1=0（旧值 100 消失），无同步步骤；--only panels 只重写 seg2、seg1/seg3 报一致；reuse 模式仍读面板文件；内置自检 37+133+12+17+44+13 项与示例全过。",
-    "tags": [
-      "draw_boxes",
-      "config",
-      "panels",
-      "manual",
-      "single-source",
-      "pipeline",
-      "manifest_drift",
-      "ctcc"
-    ]
-  },
-  {
-    "date": "2026-11-01",
-    "error_message": "为「10-2026-08-07风云A9L年型车上市直播维护/抖音」新建配置后做 60s 试跑：58 条唯一评论里 34 条 username 为空（53~59%），正文里带着昵称（`简***坐等后面的干货`）—— 用户名被 OCR 吞进正文。",
-    "root_cause": "本素材的评论气泡是**浅灰**（直播画面亮、气泡半透明，实测背景 V≈146~189）。冒号像素检测的默认假设是暗底白字：`colon_box_by_pixels` 在背景中位 V>110 时直接返回 None，且要求点比背景亮 60；而冒号是两个 2px 的彩色小点（上点 V≈205、下点≈165）。于是像素法整类失效，只剩 RapidOCR 认冒号 —— 本素材 24~26% 的行 OCR 不输出冒号（风云T7 同类行 0~6%）。另外用户名/正文切分只看**文本里的冒号**（classify_line 的 _COLON_RE），光有 colon_box 只画准了标注框，救不回用户名。",
-    "fix": "① colon_box_by_pixels 的掩码阈值改成可选参数 v_min/v_delta（默认 100/60，与旧行为逐字节相同），video_rows 从面板读 colon_bg_max_v / colon_v_min / colon_v_delta；② 新增 insert_colon_by_pixels：像素找到冒号而文本没有时，把「：」补回文本（优先用打码昵称的星号串右沿，否则按字宽插值），由面板键 colon_text_fix 显式开启；③ normalize_panels 的档案拷贝列表加入这四个键；④ 新配置 风云A9L.json 用 colon_bg_max_v=255 / colon_v_delta=30 / colon_text_fix=true；⑤ CONFIG.md 补 colon_* 小节。验证：60s 切片（两段）用户名未识别 24/45+34/58 → 10/34+19/41；selftest 137→138 项全过（新增浅灰底、星号右沿、已有冒号不重复插入 4 条断言）；不写这些键的平台输出不变。",
-    "tags": [
-      "config",
-      "douyin_app",
-      "a9l",
-      "colon",
-      "light_background",
-      "colon_text_fix",
-      "username",
-      "ocr"
-    ]
-  },
-  {
-    "date": "2026-11-01",
-    "error_message": "为「10-2026-08-07风云A9L年型车上市直播维护/视频号」三个账号写配置时，60s 试跑的用户名里出现 `粉丝晚叙z` / `+6粉丝若云` 这类带着药丸文案的账号名（交付名单会错）。",
-    "root_cause": "这批视频号账号的行首是「✦N 等级药丸 + 粉丝药丸」两枚：OCR 把粉丝药丸并进正文时，文字块左沿落在 85~90（CTCC 那套是 33~37），旧的 fan_badge_x_max=37 拦不住；还有一批行是等级药丸也一起并进来，文本变成 `+6粉丝若云：…`，`_FAN_BADGE_RE`（^粉丝）根本不匹配。",
-    "fix": "① 平台档案新增 opt-in 键 `fan_badge_with_level`（normalize_panels 拷贝 + overrides._fan_badge_level_panels + comments_from_rows/parse_live_rows 透传），开启时用 `_FAN_BADGE_LEVEL_RE`，允许「可选等级前缀 + 粉丝」；默认关 ⇒ 既有语料逐字节不变（8PRO 的 260 行 `+N粉丝…` 保持原样）。② 三个配置 fan_badge_x_max=100（覆盖 33~37 与 85~90 两簇）、fan_badge_with_level=true。验证：QQ 60s 重解析（--only parse，9s、零 OCR）后含「粉丝」的用户名 0 个；风云新能原 60s 全跑通（16+61 条，多行合并 2 条）；自检 140 项全过（新增 2 条断言）。已知残留：顶部 UI 通知可能与最上面一行粘连成用户名（`非主驾开播请注意驾驶安全1粉丝和和睦睦`）。",
-    "tags": [
-      "config",
-      "wechat_app",
-      "a9l",
-      "fan_badge",
-      "badge_alias",
-      "username",
-      "video_account"
-    ]
-  },
-  {
-    "date": "2026-11-01",
-    "error_message": "视频号三账号全量跑完、审计交付树：出现两类假账号 —— ① `非主驾开播请注意驾驶安全xxx`（顶部 UI 通知与列表第一行评论被 OCR 并成一块）；② `+.13粉丝灿烂` / `+6粉丝若云`（等级药丸 + 粉丝药丸与正文一起并进文本块，旧的 `^粉丝` 判据和几何闸 37 都拦不住）。",
-    "root_cause": "都是**文本块层面的粘连**：通知/药丸与昵称被 OCR 合成一个块，用户名切分前没有机会剥掉。旧 `fan_badge_x_max=37` 是按 CTCC 版式量的（药丸块 x1 33~37），这批视频号账号是「✦N 在左、粉丝在右」，并块 x1 落在 85~90；且文本以 `+N` / `+.13` / `18+6` 等前缀开头，`_FAN_BADGE_RE`（^粉丝）不匹配。通知粘连则根本没有剥离机制（overlay_cards 只丢无冒号行）。",
-    "fix": "opt-in 平台键两个：`fan_badge_with_level`（`_FAN_BADGE_LEVEL_RE`，允许 0~3 个等级 token 前缀，含 '+.13' / '18+6' 变体；默认关）与 `notice_prefix_strip`（平台档案给正则，`_strip_notice_prefix` 剥行首 12 字符内的通知，要求剥完仍有分隔冒号；默认关）。透传链：normalize_panels → overrides._fan_badge_level_panels/_notice_prefix_panels → comments_from_rows → parse_live_rows。三份配置 fan_badge_x_max=100 + 两个键开启，通知正则用 `开播请注意驾驶安[全金]`（安全→安金 的 OCR 变体）。顺带修了一个顺序 bug：`_strip_fan_badge` 原来重新读 `row['text']`，会覆盖刚剥完通知的文本，改成接受清洗后的 text。验证：QQ seg1 复算（--rows 零 OCR）通知粘连 46→8、含粉丝用户名 15→8；自检 144 项全过（新增 4 条断言）。剩余 8 条是 OCR 把上一行正文尾 + 下一行昵称并成**单块**的融合行，几何拆分无解，属已知残留。",
-    "tags": [
-      "wechat_app",
-      "a9l",
-      "fan_badge",
-      "notice_prefix",
-      "username",
-      "ocr",
-      "video_account"
-    ]
-  },
-  {
-    "date": "2026-11-01",
-    "error_message": "用户报 out/.../抖音/seg1/frames/00191.2_roi.jpg 里冒号没识别到：`12 小***：家用代步适合吗`、`17 石***：预售价格区间是多少` 等行的分隔冒号没有青色小框，且用户名缺失。",
-    "root_cause": "该帧 OCR 把「✦N 等级药丸 + 昵称」并成一个**不含冒号**的块（如 `121***`，块左沿 x1=35），按徽章列丢掉了；正文块从冒号右边才开始（x1=188），冒号落在 163~173 的两块之间。而像素找冒号的搜索框只把右沿放宽 48px、左沿从正文块起（`probe=[lbox[0], ...]`），冒号在框外 ⇒ colon_box=None。另外用户把 rect x1 从 0 改成了 15，但 x_text 仍是 96（裁剪内坐标应减 15 ⇒ 81），让更多「无冒号的昵称块」落进徽章列。",
-    "fix": "① colon.py 新增 `_COLON_PROBE_LEFT=48`；② video_rows 抽行时，若药丸块 badge_text 带掩码昵称（`*`）且文本无冒号，搜索框向左扩 48px、用正文左沿当 hint 找点对（`insert_colon_by_pixels` 此时只画框不插字，避免把正文首字切成用户名）；③ render.refresh_colon_box 增加「补框」路径（只在平台档案显式写了 colon_* 的面板生效）：同样证据下给旧产物补冒号框，并经 draw_frames/_draw 把面板的 colon_bg_max_v/colon_v_min/colon_v_delta 传进去（浅灰底默认阈值会直接放弃）；④ 配置 x_text 96→81（rect x1=15 的裁剪内坐标）。验证：抖音 seg1 284 条「无名+掩码药丸」里 258 条补到冒号框、seg2 242 里 203 条；用户报的 00191.2_roi.jpg 重画后这些行的冒号都有青色小框；自检 147 项全过（新增 3 条：补框、无掩码不补、没开 colon_* 不补）。残留：昵称并进药丸块的行用户名仍空（等级数字与打码昵称的切分有歧义，不猜）；未来重抽行（rows 移走/关 resume）会按 x_text=81 保留独立的无冒号昵称块。",
-    "tags": [
-      "colon",
-      "annotation",
-      "frames",
-      "douyin_app",
-      "a9l",
-      "colon_probe_left",
-      "refresh_colon_box",
-      "x_text"
-    ]
-  },
-  {
-    "date": "2026-11-01",
-    "error_message": "用户报 out/10-2026-08-07…/视频号/风云新能原/seg1/frames/00057.0_roi.jpg：第 2 条把两条评论识别成一条 —— `恋恋：关注很久了，今天特地过来看看` 与 `和和睦睦：等这款车好久了，今天` 被拼成单行，下游当一条评论。",
-    "root_cause": "平滑滚动帧的逐帧相位估偏了半个行距 ⇒ group_rows 把「恋恋」与「和睦睦」两行吸进同一个槽位（box 高 73px ≈1.45 行距）。split_fused_rows 本应拆回两行，但下簇要去的槽 k+1 坐着下一条的折行续行 `来蹲守`（y 差 0.64 个行距）；旧闸「yc 差 > 0.4 行距 ⇒ 整槽不拆」把续行当成了另一条评论 ⇒ 放弃拆分，两条评论粘成 `恋恋：…粉丝和和睦睦：…`。",
-    "fix": "parsing/ocr/fused.py 新增 _is_wrap_occupant：目标槽被占、y 差落在折行间距闸（wrap_min_gap_ratio~wrap_gap_ratio 个行距）、块无冒号、最左块形状过 _is_wrapped_shape ⇒ 判定为下簇这一行的续行，顺延到小数槽 k+i+0.5 后照拆；其余情形维持旧「不拆」。selftest/roi_grouping.py 加 2 条断言（续行顺延拆开 / 带冒号不拆）。验证：从 0 起复跑 seg1 前 60s（--only panels,parse，/tmp/a9l_fusedcheck3），旧 rows 该窗口 6 条高块（含 3 条 恋恋+和睦睦 融合行）全部消失，t=57.0 变成 socket 2=恋恋、3=和睦睦、3.5=来蹲守；重画 00057.0_roi.jpg 两条评论各自成框（7 条评论）；自检 149 项全过。注意 existing rows.jsonl 是修复前产物，交付需重抽行（移走 rows.jsonl 再跑 parse）。 生产落地：风云新能原 seg1 已移走 rows.jsonl 重抽（当前合并代码，含同仓冒号像素法修复；_logs/fusedfix2_parse_*.log），再跑 filter,qualify,export,collect（fusedfix2_deliver_*.log）：交付 109 账号/1339 图（修复前 110/1349；减少的是并块噪声名「是靠组装+1扬帆起航」）。seg1 高块 318→231、两昵称融合 91→54、恋恋+和睦睦 3→0；空用户名率仍 34.9%。备份在 视频号/风云新能原/_backup_pre_fusedfix/ 与 _backup_fusedfix_only/。seg2/奇瑞QQ/奇瑞汽车 尚未重抽。",
-    "tags": [
-      "fused_rows",
-      "socket",
-      "wrap_continuation",
-      "split_fused_rows",
-      "wechat_app",
-      "a9l",
-      "视频号"
-    ],
-    "verified": true
-  },
-  {
-    "date": "2026-11-01",
-    "error_message": "用户反馈抖音产出「用户名仍然是空」：seg1 918 条唯一评论里 420 条 username=None（seg2 426/1274）。",
-    "root_cause": "OCR 把「等级药丸 + 掩码昵称」并成一个块（`12小***` / `6许***`），按徽章列丢掉，正文块只剩内容、没有冒号 ⇒ classify_line 切不出用户名；徽章块里的昵称本来还在 badge_text 里，但没有任何一步把它拼回文本。另有部分情形是同一行在不同帧被读成带名字/不带名字两种，滚动对齐把它们分到不同 rid，去重时 txt 键含用户名 ⇒ 空名那条不会和干净读法合并。",
-    "fix": "新增 opt-in 平台键 `badge_name_recover`（normalize_panels → overrides._badge_name_recover_panels → comments_from_rows → parse_live_rows）：行无冒号且 badge_box 存在时，用 `_RECOVER_BADGE_NAME_RE` 从 badge_text 里取**形状明确**的掩码昵称（可选 1~2 位等级 + 无数字昵称 + ≥2 星，允许尾部 `.`/`·`/`：` 残迹），拼成 `昵称：正文`。**歧义形状不猜**（`121***` 可能是 12+1*** 或 1+21***）。抖音配置开启。验证（rows 复算，零 OCR）：seg1 918→809 条、空名 420→223（46%→28%）；seg2 1274→1180、426→262（33%→22%）；t≈191.2 的 `接缝和用料上，都能看` 恢复成 `许***`，歧义的 `121***` 仍留空；自检 154 项全过（新增 5 条断言）。不写该键的平台（视频号/既有语料）逐字节不变。",
-    "tags": [
-      "username",
-      "badge_text",
-      "douyin_app",
-      "a9l",
-      "badge_name_recover",
-      "dedup",
-      "annotation"
-    ]
-  },
-  {
-    "date": "2026-11-01",
-    "error_message": "视频号（wechat_app）A9L 素材 seg1 t=106.4 标注图：第 4/5/6 行（`6**：…` / `苗苗*：…` / `铠子*：…`）没有冒号青框，用户名也丢了（`苗苗*同价位很能打` 变成匿名评论）。用户报「4,5,6没识别到冒，遇到*容易有问题」。",
-    "root_cause": "① 评论气泡半透明浮在直播画面上，背景亮度中位数实测 V≈115~165，而 colon_box_by_pixels 默认 bg_max_v=110 直接短路返回 None ⇒ 这三个视频号配置的像素冒号检测一次都没跑过，冒号框只能靠 OCR 文本插值；② RapidOCR 对打码昵称 `苗苗*` / `6**` 后的 2px 冒号经常整块不读，文本里没有「：」⇒ 插值无从下手、classify_line 切不出用户名；③ 昵称块整块被 OCR 丢掉时（`6**：` 未检出，正文块左沿 106 vs 正常 42~46）冒号落在正文框左侧，搜索框根本不覆盖。",
-    "fix": "① 三个视频号配置（风云A9L_奇瑞QQ/奇瑞汽车/风云新能原.json）加 colon_bg_max_v=255、colon_v_delta=30；② colon.py 新增 _MASKED_TAIL_LOOSE_RE（单星号）与 insert_colon_by_pixels(masked_only=)：视频号昵称后紧跟的标点常被 OCR 一起吃掉，按字宽等分补会偏一格（`梁，：内饰…`→`梁内饰：…`、`平安：边吃饭边看`→`平安边：…`），masked_only 只认星号右沿；③ video_rows.py / render.refresh_colon_box：文本无冒号、无任何徽章文本、正文块距 x_text ≥40px（_COLON_DROPPED_NICK_GAP）⇒ 左探补冒号框（只补框不补字）；④ 文本无冒号且无左探证据时关掉右探 48px（否则背景点对被当成冒号）；⑤ config/panels.py 允许键 colon_text_fix_masked_only。默认值不变，既有语料逐字节相同。",
-    "tags": [
-      "colon",
-      "ocr",
-      "annotation",
-      "wechat_app",
-      "masked_nickname",
-      "colon_box",
-      "视频号"
-    ],
-    "verified": {
-      "date": "2026-11-01",
-      "how": "0–115s 窗口重跑（/tmp/a9l_colonfix4）：3 处补字全部正确（苗苗*/铠子*/6**），此前的 4 处错误切分（梁内饰/平安边/梁，后/“梁，。）全部消失；新增 25 个冒号框，只有 1 个落在文字框外——正是 6** 那行的左探目标；t=106.4 标注图第 4/5/6 行都画出青框。自检 159 项全过（含新增 5 项）。抖音配置 20s 冒烟 rc=0。",
-      "result": "通过"
-    }
-  },
-  {
-    "date": "2026-11-01",
-    "error_message": "抖音 A9L seg1 t=80.1 标注图第 2/3/4 行（`冰***` / `哭***` / `顺***`）没有冒号青框，用户报「特别是冒号」。",
-    "root_cause": "这三行是「◆N 等级药丸 + 打码昵称 + 冒号」被 OCR 并进徽章块（badge_text=`4冰***` 等），正文块从冒号右边开始（x1≈188，正常行 100~105），rows.jsonl 的 colon_box=None。render.refresh_colon_box 有一条守卫「已经有用户名 ⇒ 不补框」，而 badge_name_recover 会先把徽章块里的掩码昵称拼成用户名 ⇒ 用户名有值、冒号框被挡掉。抽行那趟（video_rows 的 nick_in_badge 左探）在当前代码下能找回冒号（同帧实测 [163,1168,173,1180]），用户看的是旧 rows 零 OCR 复算重画的图。",
-    "fix": "livepipe/parsing/render.py refresh_colon_box：守卫改成「已有用户名且**不是**掩码徽章才不补」；badge_text 含 `*` 的行照旧左探补框。selftest/roi_colon.py +2 项。随后用 `parse_live_comments.py --rows <rows> --panels-file <resolved> --video <mp4> --out <段目录>` 就地重画抖音两段（零 OCR）。",
-    "tags": [
-      "colon",
-      "annotation",
-      "douyin_app",
-      "badge_name_recover",
-      "refresh_colon_box",
-      "colon_box"
-    ],
-    "verified": {
-      "date": "2026-11-01",
-      "how": "重画后 seg1 809 条中 703 条有冒号框（87%）、seg2 1180 条中 1031 条（87%）；00080.1 第 2/3/4 行均出现青框；自检 161 项全过。",
-      "result": "通过"
-    }
-  },
-  {
-    "date": "2026-11-02",
-    "error_message": "抖音 A9L seg1 全量抽行/标注图/导出都停在 t≈955s（rows 3112 行 / 27%）；续跑同一命令也不往前走。",
-    "root_cause": "素材文件本身在帧 42912（t≈957s）起有损坏的 h264 段（ffmpeg 报 Invalid NAL unit size / missing picture），顺序解码 cap.read() 到这里返回 False。所有顺序解码路径（adaptive 抽帧、draw_frames、export FrameReader）都把「读到坏帧」当成「视频结束」直接收工。另有两点叠加：① U 盘 /run/media/puyu/A1B7-2982 在 11-02 约 10:16 掉线一次；② 配置管线见 segN/rows.jsonl 存在就切「零 OCR 复算」（config/paths.py:100），input.resume 不生效，所以重跑同一条命令不会补 OCR。",
-    "fix": "新增 livepipe/parsing/ocr/decode.py（skip_bad / read_recovering）：读失败时按 1→4→16→64→256→1024→4096 帧递增跳过坏段再读；接入 ocr/sampling.py（adaptive/interval/backoff）、parsing/render.py（draw_frames）、tools/export_user_images/frames.py（FrameReader）。健康文件 no-op，真片尾仍正常结束。续跑用 /tmp/resume_seg1.py（build_parse_args 后 a.rows=None、a.resume=True）绕开复算分支。",
-    "tags": [
-      "decode",
-      "video",
-      "corrupt_h264",
-      "resume",
-      "douyin_app",
-      "export",
-      "frames"
-    ],
-    "verified": {
-      "date": "2026-11-02",
-      "how": "seg1 续跑穿过了 4 处坏段（帧 42912/43654/43699→43955/43977），rows 13892 行覆盖到 t=3510s/3522s；3707 条唯一评论。下游 filter/qualify/export/collect 全部 rc=0，交付树 160 账号 / 1475 图（manifest mismatch 0）。自检 161 项全过。",
-      "result": "通过"
-    }
-  },
-  {
-    "date": "2026-11-02",
-    "error_message": "用户报 out/11-2026-08-08抖音CTCC职业联赛（8.8）/抖音/seg1/frames/00160.1_roi.jpg：第 3 条应该是第 2 条的第二行；第 8 条第二行没有识别到；第 9 条带着商品卡的 `16人已预约`。并要求「在配置文件中可以配置每场直播的专用词，这些是不识别的」。",
-    "root_cause": "① 商品卡文字（`16人已预约`/`艾瑞泽8PRO`）被 OCR 接在评论行尾，且并块从评论 x 起头 ⇒ x_ignore_from 的几何闸挡不住（卡块在裁切内 x≈459，配置 460，差 1px）；② 抖音长表情评论折行后第二行是空文本行，被当成独立匿名评论；而 `彭奶奶：` 这类「昵称 + 表情」行因冒号后没字被 classify 判成续行，会把不同人的评论粘成一条；③ 表情扫描以行文字框中心、半行距为半径，折行第二行落在两行之间的空档里 ⇒ 扫不到（`囍财` 表情评论只记了 2 颗 [比心]）。",
-    "fix": "新增三个 opt-in 平台键并透传（normalize_panels → overrides → comments_from_rows → parse_live_rows）：`strip_phrases`（按**行尾**剥本场专用词，整行都是它时当作该行不存在且不打断续接链；正文中间的真提及不动）、`merge_emoji_continuation`（空文本表情行并进上一条；`昵称：` 与「正文列起头的短昵称+表情」改判为纯表情评论）、`emoji_gap_sweep`（抽行时在相邻两行的纵向空档补扫表情，只收中心落在空档内、与上下行不重叠的）。顺带修了 `_strip_suffix_phrases` 的 bug：没命中短语时也会 rstrip 冒号，导致 `彭奶奶：` 被削成 `彭奶奶` 判成续行。验证：seg1 快速复算 t=155.1 由一条 `彭奶奶 铿锵玫瑰 毒舌猫猫头` 变回 彭奶奶 独立评论 + 铿锵玫瑰 lines=3（表情续行并入）；seg1/2/3 评论里残留专用词 0/0/1（seg3 那条是正文中间的真提及）；自检 169 项全过。",
-    "tags": [
-      "strip_phrases",
-      "emoji_continuation",
-      "emoji_gap_sweep",
-      "douyin_app",
-      "ctcc8",
-      "annotation"
-    ],
-    "verified": {
-      "date": "2026-11-02",
-      "how": "① 正式三段 `--only panels,parse` 复算（rc=0）：重画的 00160.1_roi.jpg 里表情续行已并入第 2 条（铿锵玫瑰 lines=3）、第 9 条只剩 `孙正`；seg1/2/3 评论残留专用词 0/0/1。② 200s 切片重新抽行（带 `emoji_gap_sweep`，x 从面板左沿扫）：t=160.141 的 `囍财` 行表情从 2 颗变 4 颗，框 [[344,1213,407,1249],[49,1257,112,1292]]，第二行两颗（x=49~112，缩进在徽章列左边）已补上。③ 自检 169 项全过。",
-      "result": "通过（切片）；正式 seg1/2/3 的 rows 仍是修复前产物，要让标注图补上第二行表情需重抽行"
-    }
-  },
-  {
-    "date": "2026-11-02",
-    "error_message": "用户要求「代码得加入快手app平台」。快手交付树（56 账户 / 750 图）在 mock_scale 的 batch_run / batch_produce / expand_produce 上整批定位失败；路径自动判平台还会被活动目录名「抖音」抢成 douyin。",
-    "root_cause": "① 快手 App 的彩色交付框是 comments ROI 的**多行融合框**（常装 2~6 行），目标用户所在行不一定是第一行（750 张里 91 张不是）；旧冒号锚点对整框做列投影，相邻行的墨迹把名字/冒号/正文并成一段 ⇒ 候选为 0。② 评论底是叠在视频上的深色半透明层，`estimate_background` 的**精确众数**被白字抢走（白字 100 个同色 vs 暗底每种 ~90 个）⇒ 背景估成白色、墨迹占比 0.90，列段全糊。③ `PLATFORM_ALIASES` 没有快手，`detect_platform_from_path` 往上找到活动名里的「抖音」。",
-    "fix": "`core/platforms.py` 新增 `kuaishou_app` 档 + 三个 opt-in 字段：`needs_geom`（自动从交付树重建 manifest+comments 的 geom）、`geom_row_from_colon`（窗口纵向收到 colon_box 行，±min(12, 0.8×冒号高)，带外 badge/表情丢弃）、`bg_quantize=32`（量化众数）。`inkmask.py` 把这两个选项传进 `_geom_clean` / `estimate_background`；`batch_run` / `batch_produce` 自动重建 geom；`expand_produce` 的 plan job 存 `base_geom` 并在出片透传；`platform_probe` 同口径；补别名与 `expand_produce.快手.config.json`。默认 0/False ⇒ 其它平台逐字节不变。",
-    "tags": [
-      "kuaishou_app",
-      "platforms",
-      "geom",
-      "bg_quantize",
-      "fused_roi",
-      "mock_scale"
-    ],
-    "verified": {
-      "date": "2026-11-02",
-      "how": "750 张快手交付图：`find_erase_region(profile=kuaishou_app, geom=...)` 750/750 成功，冒号位置与上游 colon_box 750/750 对位。mock 线 make_spec 自动认 kuaishou_app、batch_produce 6/6 出片。扩展线在交付树副本上：plan 750 定位/658 可用、need 465/planned 435；sample 4/4、run --limit 2 14/14、原图 md5 0 变、tail_exact/tail_clean/gap_ok/box_ok/diff_in_box 全绿。platform_probe 8/8、判定「可以跑」。视频号 6 张冒烟走原档（无 geom/量化），报错原因与改动前同类。",
-      "result": "通过（小批 + 全量定位）；正式扩展写回尚未执行"
-    }
-  },
-  {
-    "date": "2026-11-03",
-    "error_message": "用户报 out/11-2026-08-08抖音CTCC职业联赛（8.8）/视频号/seg1/frames/00020.1_roi.jpg 第 1 条（红框 `? : 奇瑞汽车>`）应该不能识别；要求「配置里配置跳过词」。",
-    "root_cause": "这一行是**公众号浮层卡**：OCR 只读到 `奇瑞汽车>`（`公众号` 标签被吃掉），没有冒号，旧 parser 把它当匿名评论收进来；主题卡第二行 `CTCC中国汽车场地职业联赛` 同理。内置 `overlay_cards` 只锚 `^公众号`，对只剩品牌名的读法无效；跨帧「列表滚了它没动」判据在 t=0 附近帧对不足。",
-    "fix": "新增 opt-in 平台键 `skip_phrases`：整行（忽略空白）等于配置里任一词才丢这一行；不按后缀剥，所以正文提到品牌名的真评论不受影响。实现 `paragraphs._is_skip_line` + `parse_live_rows(skip_phrases=)`，经 `overrides._skip_phrases_panels` → `comments/input.py` → `comments/build.py` 透传；`config/panels.py` 合法键 + `CONFIG.md`。`08-08CTCC_视频号.json` 的 `wechat_app` 收 `奇瑞汽车>` / `奇瑞汽车` / `公众号奇瑞汽车>` / `CTCC中国汽车场地职业联赛` / `2026CTCC中国汽车场地职业联赛`。不写键的面板逐字节不变。",
-    "tags": [
-      "skip_phrases",
-      "overlay_card",
-      "wechat_app",
-      "ctcc8",
-      "video_frames",
-      "config"
-    ],
-    "verified": {
-      "date": "2026-11-03",
-      "how": "自检 ROI 173 项全过（+4：整行丢卡 / 忽略空白 / 正文提及保留 / 不配置旧行为）。`python3 -m livepipe run 08-08CTCC_视频号.json --only panels,parse` 零 OCR 复算 rc=0；重新生成的 `00020.1_roi.jpg` 只剩 `1 小兔子乖乖: 大家好啊`，公众号卡不再画框；seg1/2/3 comments 中 `奇瑞汽车>` / `CTCC中国汽车场地职业联赛` / 裸 `奇瑞汽车` 命中 0 条。`check` 通过，`panels.resolved.json` 已带 skip_phrases。",
-      "result": "通过；下游 filter/qualify/export/collect 未重跑"
-    }
-  },
-  {
-    "date": "2026-11-03",
-    "error_message": "快手语料没有表情表：out/ 下只有 douyin/wechat/weibo 三套，08-08CTCC_快手.json 只能 emoji.enabled=false；纯表情评论（只有表情、没有文字）产出为空。用户要求「快手的表情获取」。",
-    "root_cause": "快手的官方表情资产没有现成表；但直播 Web 首页内嵌 `pcLive.webConfig.emojiPanel`（207 个 token→yximgs PNG），此前没有采集器；且快手 App 渲染尺寸与抖音/微信不同（30px / 行距 45），不能套用现有阈值。",
-    "fix": "新增 `livepipe/tools/kuaishou_emoji/` + `livepipe/kuaishou_emoji_table.py`：抓 live.kuaishou.com 页面、解析 emojiPanel、下载 207 张图、建 byId/byToken 表并带实测阈值（height_ratio 0.667 / looks_like 0.82 / min_score 0.83 / min_margin 0.10 / coarse_min 0.55 / min_saturation 20）。接入 SOURCE_TABLES、默认 emoji.tables、emoji_tables 步、config/args、gallery 提示与文档；08-08CTCC_快手.json 开 emoji、build.enabled=true、skip 去掉 emoji_tables。",
-    "tags": [
-      "kuaishou",
-      "emoji",
-      "emoji_table",
-      "live.kuaishou.com",
-      "config"
-    ],
-    "verified": {
-      "date": "2026-11-03",
-      "how": "表：207/207 下载成功；`--only emoji_tables` rc=0（图缓存命中）。识别：seg2 前 60s 带 OCR 窗口（vlx）识别 4 条评论 / 12 个表情（[火]×7、[赞]×5），4 条纯表情评论由 emoji_text 补全；自检 173 项全过；config check 通过。",
-      "result": "通过；现有 rows.jsonl 是表情关着时抽的，需重抽行才会把表情写进现有产出"
-    }
-  },
-  {
-    "date": "2026-11-04",
-    "error_message": "用户报 out/…/快手/seg1/frames 没有识别到表情、没有过滤信息。",
-    "root_cause": "① seg1/rows.jsonl 是快手表情表建好之前抽的，emojis 全为空；② 更严重：parse.calibrate 把行距 45.0 自标成 90.8（快手评论之间夹大量系统行，「含冒号的评论首行」中心间隔正好翻倍，置信度 0.67 过闸）⇒ 相邻评论被当折行续行（用户名粘连/丢失）、表情按 0.667×90.8≈60px 扫（真表情 30px）⇒ 全认不到；③ users*/judgments/all_users 产物不在，过滤链要重跑。",
-    "fix": "08-08CTCC_快手.json 设 parse.calibrate=false（行距/相位/续行/浮层卡均已实测写死）；备份并移走 seg1 rows.jsonl 后重跑 --only panels,parse（vlx，带 kuaishou 表情表）；随后 --only filter,qualify,export,collect 重建过滤信息与交付树。",
-    "tags": [
-      "kuaishou",
-      "calibrate",
-      "row_pitch",
-      "emoji",
-      "filter",
-      "seg1"
-    ],
-    "verified": {
-      "date": "2026-11-04",
-      "how": "三段全量重抽（rc=0）：seg1 584 条 / 94 条带表情 353 个，seg2 613 / 121 / 391，seg3 286 / 70 / 243；标注图已画黄色表情框（00000.0_roi.jpg 见 [赞]×4 / [捂脸][奸笑] / [玫瑰]×2）。filter/qualify/export/collect rc=0：filter 58/58/35、qualify 41 个、交付树 41 账号 / 754 图（mismatch 0）、judgments.jsonl 390 行。",
-      "result": "通过（全量 + 交付）"
-    }
-  },
-  {
-    "date": "2026-11-04",
-    "error_message": "用户报 out/…/快手/seg1/frames 的 00307.2、00117.3、00385.1 三张标注图有问题：送礼浮层卡的 UI 文字、系统行右侧按钮（去助力/去点赞）被当成评论画了框。",
-    "root_cause": "① 送礼弹窗（送礼物卡）盖住评论列表时，卡上的 `抓住机会，和主播互动吧～`/`CHERY`/`1快币208快币`/`立刻送出（1快币）` 被当匿名评论；② `主播拍了拍我的头像：美呆了！` 带冒号，overlay_cards 只认无冒号行 ⇒ 被切成「昵称：正文」；③ 系统行 `X人在点赞主播 去点赞`、`送票助我上榜单吧 去助力` 的按钮被单独 OCR 成一行（无冒号）⇒ 当续行/匿名评论；④ 赞助商横幅/主页卡 `CHERY…` 系列（t≈964–1019）同样漏成匿名评论。跨帧冻结判据失效：弹窗/卡片文案每帧不同且列表不滚动，凑不出「真滚动」帧对。",
-    "fix": "08-08CTCC_快手.json 平台档案 overlay_cards 增补本素材实测短语（点亮粉丝团|送票助我上榜吧|去助力$|去点赞$|抓住机会|快币|免费票次日|^人气票$|^[xX×]\\d+$|成为在线|^CHERY）；新增 skip_phrases=[\"主播拍了拍我的头像：美呆了！\"]（整行匹配、忽略空白，带冒号的系统行也能拦）。--only parse 零 OCR 复算三段并重画标注图，再 --only filter,qualify,export,collect 重建交付树。",
-    "tags": [
-      "kuaishou",
-      "overlay_card",
-      "system_line",
-      "skip_phrases",
-      "gift_panel",
-      "frames",
-      "seg1"
-    ],
-    "verified": {
-      "date": "2026-11-04",
-      "how": "三段复算：逐帧评论 9695 → 9532（seg1），唯一评论 584/613/286 → 561/577/285；junk 短语（去助力/去点赞/拍了拍/快币/CHERY/点亮粉丝团…）在 comments 命中 0。00307.2 该帧 0 条有效评论、标注图不再生成；00117.3、00385.1 由 6 框变 5 框（`去助力`/`去点赞` 消失），人工看图确认。filter/export/collect rc=0：collect 41 账号 / 751 图。",
-      "result": "通过（三帧 + 三段复算；交付树随后被 16:11 用户新起的全量重跑清掉，配置已含修复，正在重建）"
-    }
-  },
-  {
-    "date": "2026-11-05",
-    "error_message": "新素材 /run/media/puyu/A1B7-2982/10.31 抖音试跑（60s 切片，t=1200s）出现 4 行并成 1 条评论：`水滴：下午好 10只做真实测评喜欢的点个关注吧？关注了主 播 13沉着：下午好呀主播` —— 系统通知碎片被当续行粘进上一条评论，紧随其后的真评论 `13沉着：下午好呀主播` 也被吞。",
-    "root_cause": "① 平台档案 calibrate=true 时 calibrate_panels 把 wrap_gap_ratio 自标定到 ~0.95（与风云T7 seg7 的「虚高」同款）：抖音缩进续行实测间距比只有 ~0.62，采样帧里混进药丸/通知块后中位数偏高，0.95 的上沿把「占满一个行距」的左对齐系统通知也放进了续行；② 内置通知短语要求整句「关注了主播」，OCR 把该行折成 `…关注了主` + `播` 两块后匹配不上，前半截成了普通行、后半截 `播` 按续行并入。",
-    "fix": "10-31_抖音.json：parse.calibrate=false（本档案续行靠「贴左沿」那一支认：x1 30~34 < 门槛 36，不依赖 wrap_indent / wrap_gap_ratio 自标定）；overlay_cards 增补折行通知碎片 `关注了主|赞了直播|加入了直播`（只作用于无冒号行）。",
-    "tags": [
-      "douyin_app",
-      "calibrate",
-      "wrap_gap_ratio",
-      "overlay_card",
-      "config",
-      "10.31",
-      "trial"
-    ],
-    "verified": {
-      "date": "2026-11-05",
-      "how": "用修好的配置对同一 60s 切片（抖音 seg1 t=1200~1260）重跑 `python -m livepipe run /tmp/trial_1031/trial_抖音.json --only panels,parse`（vlx 环境）。",
-      "result": "通过（试跑）：28 条唯一评论，四合一消失；`水滴：下午好` 与 `13沉着：下午好呀主播` 各自独立；多行合并 3 条（10.7%）、用户名未识别 1 条、表情 8 条 22 个。"
-    }
-  },
-  {
-    "date": "2026-11-05",
-    "error_message": "用户报交付图 out/10.31/视频号/all_users_正面_3张以上/符华-35/30.jpg 的绿框圈进了下一条评论（`小燕子：奇瑞造车很多年了，技术底子是有的`），并说其它账号也有同样问题。",
-    "root_cause": "视频号配置开着 parse.calibrate=true，`calibrate_panels` 按**每段开头**采 4 帧估行距。seg2/seg3 开头的评论区稀疏、首行间距混着 62/101.5/39/61.5/63/41.5（中位 62）⇒ 标定把行距从 41.0 抬到 58.6/60.4（置信度刚好过 0.6 闸）。行距大于真实行距后，相邻两条评论（实际 ~41px）落进**同一个行槽**，`assemble_row` 把两条文字拼成一句、ROI 取两行并集。反解 rows.jsonl 的槽位拟合行距：seg1 41.02（正常）/ seg2 58.63 / seg3 60.41。全量实测：seg1 并块 1.1%、seg2 18.8%、seg3 23.1%；交付 827 图里 288 张 ROI 高 >51px（34.8%），涉及 28 个账号。",
-    "fix": "10-31_视频号.json：parse.calibrate=false（行距 41.0 实测写死）；因 x_text=30 时「贴左沿」门槛是 −20，续行只能走缩进带 ⇒ 显式加 wrap_indent=true、wrap_gap_ratio=0.75（实测续行 26px=0.63 行距）。抖音/快手配置本就是 calibrate=false，未受影响（抖音当前产物并块 0.4%/0.7%）。",
-    "tags": [
-      "wechat_app",
-      "calibrate",
-      "row_pitch",
-      "socket",
-      "roi",
-      "frames",
-      "10.31",
-      "delivery"
-    ],
-    "verified": {
-      "date": "2026-11-05",
-      "how": "修好的配置对 seg2 两个 70s 切片（t=4100 与 t=0）重跑 `--only panels,parse`；并用 rows.jsonl 拟合行距 + 统计并块率。",
-      "result": "通过（试跑）：两段切片均无行槽并块（ROI 高度 22~24px 单行）；seg2 t=4100 切片 13 条评论里 `符华：保养保险都便宜…` 与 `小燕子：奇瑞造车很多年了…` 各自独立。全量需移走旧 rows.jsonl 后重抽（旧 rows 的槽位/拼句已写死，复算救不回来）。"
-    }
-  },
-  {
-    "date": "2026-11-05",
-    "error_message": "用户报 out/10.31/视频号/seg1/frames/04637.0_roi.jpg：第 5 条把两条评论圈进同一个 ROI（`+7派大星：看直播这趟泉州旅行…很用心` + `摸鱼的西红柿🍅：在泉州开车逛古城…合适`），且摸鱼的西红柿有多个错误（用户名没切出来、`合适` 被读成 `合活` 或单独成一条匿名评论）。",
-    "root_cause": "三处独立缺陷叠在同一帧：① `_indented_continuation` 用 `open_rec['text_box']`（**并集**）的左沿当缩进基准 —— 并进贴左沿折行（x1=21）后并集左沿被拉低，下一条真评论（x1=34）看起来「右移 13px」，被当成缩进续行并进来（这就是第 5 条圈住两条评论；间距 34px=0.83 行距也刚好在 _INDENT_MAX_GAP_RATIO=0.85 以内）。② 续行 `合适` 的左沿实测 33~37，与首行昵称 34~36 **重叠**，`wrap_indent` 的形状带 [x_text−50, x_text)=[−20,30) 接不住：落到下一整数槽就自成匿名评论，和首行挤进同槽时 `assemble_row` 按 x 拼成 `摸鱼的西红柿合活在泉州…`。③ 昵称与正文之间夹着表情 🍅，冒号被 OCR 吃掉：像素冒号检测因**下点只有 2×1（面积 2 < 3）**判不成点对，且 t=4630.9 帧下点 V 只有 78~86、低于 v_min=100；即便找到冒号，`colon_text_fix_masked_only=true` 也挡住未打码昵称的补字，而按字宽等分会把表情（≈2 个汉字宽）摊进字宽、把「：」推进正文一个字。",
-    "fix": "① `livepipe/parsing/layout/roi.py::_indented_continuation` 增加 `base_box`（首行文字框），缩进基准取 max(首行左沿, x_text)，`paragraphs.py` 在新建评论时记首行框、续行合并时不改它。② `10-31_视频号.json` 平台档案加 `wrap_at_text_left=true`，续行走间距软入口（与微博同一套 `_text_left_candidates`，无冒号 + x1 ≤ x_text+8 + 离上一行 0.15~0.75 行距）。③ `parsing/ocr/colon.py`：点面积闸 3→2；`insert_colon_by_pixels` 增加 `blocks` 参数，冒号落在 ≥24px 的块缝里时按**块边界**插「：」（精确落点，不看 masked_only）；配置加 `colon_v_min=80`。新增 selftest 5 条（roi_colon 3、roi_wrap 2）。",
-    "tags": [
-      "wechat_app",
-      "wrap",
-      "indented_continuation",
-      "socket",
-      "colon",
-      "emoji_gap",
-      "roi",
-      "frames",
-      "10.31",
-      "seg1"
-    ],
-    "verified": {
-      "date": "2026-11-05",
-      "how": "selftest 全过（ROI/相邻守卫 173→178 项）；对 seg1 t=4620~4645 与 t=4630.9/4631.0 切片用真实视频重抽 OCR 验证；随后重抽 seg1 全段。",
-      "result": "切片通过：t=4636 起 `+7派大星`（ROI 1016~1065）与 `摸鱼的西红柿`（ROI 1076~1126，content `在泉州开车逛古城，走走停停正 合适`）各自成条；用户名从像素冒号补出；`合适` 挂 9.5 小数槽并进正文。全段重抽结果见下一轮。"
-    }
-  },
-  {
-    "date": "2026-11-05",
-    "error_message": "修完 t=4637 的并条/用户名问题后重抽 seg1，最终 comments.jsonl 里 `摸鱼的西红柿` 仍是 `在泉州开车逛古城，走走停停正`（少了折行 `合适`）。同类截断在 seg1 还有 8 条（`…挺中`/`…挺中肯`、`…正好检`/`…正好检验车子驾驶感舒服…`、`…聪`/`…聪明` 等）。",
-    "root_cause": "去重默认留「最早 / 位移最小」的那次拍摄，而**最早拍到的那次不一定是完整的那次**：手机 App 评论列表平滑滚动，两行评论的第一行刚进可视区、折行还在屏幕下缘时就会被先拍到，那一帧正文是截断的；后面十几帧才完整。另外同一句在不同帧会被 OCR 抖一个字（`午休`/`牛休`、`开着`/`开看`、`什公`/`什么`），去重恰好留下的是抖动那一帧。",
-    "fix": "`parsing/comments/dedup.py` 新增 `_content_consensus`：同一条评论的**全部拍摄**（含因 motion 被跳过的那次）按「行数最多的一档（≥1/3 且 ≥2 次）+ 档内正文多数决（≥2 票且 ≥2/3）」选；单行评论只在**归一化等长**的正文上投票（≥3 次、≥2/3，等长闸挡住吞进系统行/下一条评论的变体）。胜出变体整条记录替换（正文/ROI/t/lines 同源，避免按旧 t 裁新框）；替换后按时间重排，并按文本键再并一次（避免 `什公`/`什么` 被归一成两条重复）。selftest +2。",
-    "tags": [
-      "dedup",
-      "content",
-      "truncated_wrap",
-      "ocr_jitter",
-      "10.31",
-      "seg1",
-      "wechat_app"
-    ],
-    "verified": {
-      "date": "2026-11-05",
-      "how": "对 seg1 现有 rows 零 OCR 复算，比较开关前后的正文差异；selftest 去重断言 44→46 全过。",
-      "result": "通过：7 条正文变化全部是改进（3 条补全折行、2 条去掉吞进来的系统行/`++`、2 条纠正 OCR 抖动）；`摸鱼的西红柿` 变为 `在泉州开车逛古城，走走停停正 合适`（lines=2，ROI 与 t=4631.06 同源）；同句重复记录 269→268。"
-    }
-  },
-  {
-    "date": "2026-11-06",
-    "error_message": "交付树 out/10.31/视频号/all_users_正面_3张以上/ 里同一个人被拆成两个账号：`W-3` 与 `W-5`（昵称 `W` / `W.`）、`期待si-3` / `期待sj-26`；相邻档还有 `李素`/`李素熵`。用户指出后者是评论未完全滑动上来时被拍的。",
-    "root_cause": "OCR 检测框切掉昵称**末尾** 1~2px 或整个末字：`W.` 末尾 2×3px 的句点落在框外；`李素熵` 的末字漏框；`期待sj` 的 `j` 降部画出框高 1px ⇒ 同一份像素在不同 y 的框里读成 `期待si`（实测 1343 vs 42，按单帧多数选代表治不了）。交付层按昵称**原文字符串**认人（account_id.account_key），两种读法各自算「≥3 条正面评论」，于是一个人两个目录。",
-    "fix": "新增 opt-in 平台键 `username_alias` + `parsing/text/badges.py::normalize_username_alias`/`_tail_variant`：同 rid 组内两种读法各 ≥2 次（同一条评论的相邻帧）+ 只差一个尾巴（多/少 1 末字、≤3 个纯标点、等长 ≥4 字换末字）+ 等级标硬闸 ⇒ 按面板内行数多数归一，整块面板统一改写；跑在 `normalize_badge_alias` 之后、`dedup_comments` 之前。接线：overrides/config/args/cli(`--username-alias`)/comments.input/parse_live_comments 导出；`10-31_视频号.json` 开 `\"username_alias\": true`；selftest 新增 12 条（roi_alias ⑥a~⑥j）。",
-    "tags": [
-      "wechat_app",
-      "username_alias",
-      "badges",
-      "account_id",
-      "dedup",
-      "delivery_tree",
-      "10.31",
-      "seg1",
-      "seg2",
-      "seg3"
-    ],
-    "verified": {
-      "date": "2026-11-06",
-      "how": "selftest 全过（ROI/相邻守卫 189 项）；seg1/seg2/seg3 零 OCR 复算（rows.jsonl 复用）：seg1 `W`→`W.` 68 vs 192；seg2 `期待si`→`期待sj` 42 vs 704、`期待s`→`期待sj` 3 vs 704、`李素`→`李素熵` 19 vs 200；seg3 `李素`→`李素熵` 34 vs 301。再跑 filter/qualify/export/collect 重建交付树。；另在 10.31 抖音/快手复算验证：抖音 seg1/2/3 共 39 组、快手 9 组（含 `15云时`/`15云`、`@晓物`/`@晓`、`淇淇她哥叫老昊`/`老吴`、`63350`/`63358`、`毛球不是球?`/`毛球不是球`），同句同时刻证据核对无误。",
-      "result": "三段 comments.jsonl 里 `W.` 8 条、`期待sj` 18 条、`李素熵` 6/7 条各成一个账号；残留：行首药丸档（`+1八重樱` 等）归 badge_alias 管，末字被切成等长另一个字且行数接近时（`宁远1869W`/`宁远18690`）名字表示仍不稳定。；10.31 抖音/快手交付树已重建（119 账号/1256 图、39 账号/665 图）。全部 14 份配置的平台档案已开 `username_alias`。"
-    }
-  },
-  {
-    "date": "2026-11-06",
-    "error_message": "撞库首版 selftest 两处失败：① row 布局样例 `[[\"抖音\",\"小明\",\"小红\"]]` 读到 0 人（`KeyError: '抖音'`）；② 未命中最近分数断言得到 0.6667、期望 2/3。",
-    "root_cause": "① `_pick_column` 的 row 分支只读表头**下面**那一列（col+1），没读表头**同一行**右边连续的人名；② 报告里的分数按 4 位小数落盘，selftest 却拿未舍入的 2/3 比。",
-    "fix": "① row 布局先取表头同一行右侧连续非空单元格，再追加下面各行 col+1；auto 判据不变（哪边非纯数字多选哪边）；② selftest 用 1e-4 容差对 0.6667。另把「有平台表头但按当前 layout 读不到人名」改成独立报错，不再退化成「名单没有平台列」。",
-    "tags": [
-      "list_match",
-      "selftest",
-      "layout",
-      "score_rounding"
-    ],
-    "verified": {
-      "date": "2026-11-06",
-      "how": "python3 -m livepipe match --selftest（60 项）；10.31 真名单三个平台实跑；export_user_images 52 项回归。",
-      "result": "通过。"
-    }
-  },
-  {
-    "date": "2026-11-06",
-    "error_message": "撞库范围扩到直播全量后出现误命中：`天后`↔`明天后天`、`一路顺风`↔`顺风`、`岁月如初1213`↔`12123` 都被判 1.0/0.8（交付树只有 119 个账号时没暴露，直播全量 1633 个就撞出来了）。",
-    "root_cause": "`_partial_norm` 对「短名是长名的前/后缀」一律给 1.0，不看多余那段是什么；2 字短名在长名里的碰巧出现概率随账号基数线性上升，汉字和数字一视同仁。",
-    "fix": "`common.py::_partial_norm`：前后缀截断时，只有短名 ≥3 字、或多余那段不含汉字（数字/符号/字母，如 `用户6758305`、`★1希儿`）才给 1.0，否则退回整体 ratio；夹在长名中间的片段只对 ≥3 字短名逐窗口比。自检补 5 项（80 项全过）。另删掉 `score_norm()` return 之后的旧窗口死代码。",
-    "tags": [
-      "list_match",
-      "matching",
-      "false_positive",
-      "partial_similarity",
-      "stream_scope"
-    ],
-    "verified": {
-      "date": "2026-11-06",
-      "how": "python3 -m livepipe match --selftest（80 项）；10.31 直播全量实跑（抖音 1633 / 视频号 67 / 快手 95 账号）。",
-      "result": "通过；仅直播命中 24 条，抽查无名单外误撞。"
-    }
-  },
-  {
-    "date": "2026-11-07",
-    "error_message": "重跑撞库后，仅直播命中账号的标记图翻倍：赵丽丽 2 张变成 4 张（`1.jpg`+`seg1_1.jpg`、`2.jpg`+`seg1_2.jpg`），HTML/CSV 的图数跟着虚高（抖音 689 → 699）。",
-    "root_cause": "`render.py::_render_seg` 用「目标文件已存在」判断要不要加段名前缀。第一次跑写 `1.jpg`；重跑时 `1.jpg` 还在，于是同一段的图被当成「另一个段」又写了一份 `seg1_1.jpg`。判断依据是文件系统状态，不是本轮归属。",
-    "fix": "改为按本轮的 `owners: dict[账号目录, 段名]` 判断：第一个写这个目录的段用原名，之后的段才加 `<段名>_` 前缀；本轮第一次写时先清掉目录里的旧图（避免上次多出来的文件残留）。`render_missing` 里按段名排序遍历，保证顺序稳定。",
-    "tags": [
-      "list_match",
-      "render",
-      "mark_images",
-      "idempotency",
-      "duplicate_files"
-    ],
-    "verified": {
-      "date": "2026-11-07",
-      "how": "重跑完整 match（含补图，386s）：标记图仍 1526 张；赵丽丽-2 恢复 2 张、在干嘛呢-1 恢复 1 张；抖音 HTML 撞库截图 689 张。",
-      "result": "通过。"
-    }
-  },
-  {
-    "date": "2026-11-07",
-    "error_message": "跨段账号归一的初版把「无数字的标点前缀」也当药丸：快手的 `-风-`(23 条) 被并进 `风-`(1 条)，`~雪`/`雪`、`？？？支`/`支` 也被直接认；同时 `）0176 -> 0176` 在日志里显示成「链式」而不是证据。",
-    "root_cause": "`_prefix_ok` 只看 `_is_badge_token`，而 `-`/`~`/`？` 这类单字符标点也返回 True —— 但快手药丸是**行内**的，真实昵称本来就可能以 `-`/`~` 开头，前缀不是药丸。证据表按字典序 `(a,b)` 存，主写法查找用 `(脏名,主写法)`，前缀类方向相反时查不到，退化成「链式」。",
-    "fix": "`align.py` 把前缀分三类：`strong`（含数字的药丸字形 + 货币符号）、`digit`（1~3 位纯数字，要共用正文或等级标佐证）、`weak`（无数字标点，**只当入围**，须叠加「只差一个字符 + 共用正文≥2」）；证据按 `(脏名, 主写法)` 存，查找两个方向都试；主写法只对 strong/digit 前缀加分。新增 `tools/merge_segments/selftest.py` 15 项断言。",
-    "tags": [
-      "merge_segments",
-      "align",
-      "account_identity",
-      "false_merge",
-      "evidence_key"
-    ],
-    "verified": {
-      "date": "2026-11-07",
-      "how": "三平台重跑 qualify/export/collect：`-风-`/`一风-` 保留为两个账号，`）0176 -> 0176`、`￥63358 -> 63358` 正常合并；视频号 `+1八重樱-10` + `八重樱-6` → `八重樱-16`；抖音 `11义节`→`义节-40`、`8一路顺风`+`路顺风`→`一路顺风-38`；快手 `163358`/`￥63358`→`63358-57`。",
-      "result": "通过。"
-    }
-  },
-  {
-    "date": "2026-11-07",
-    "error_message": "`python3 -m livepipe.dataset review --runs out/10.31 --out out/10.31/dataset` 报 `[scan][warn] out/10.31 下没有 seg*/comments.jsonl —— 跳过` / `一段素材都没扫到`。",
-    "root_cause": "scan_runs 只扫 `--runs` 目录的**直接子目录**（`run.iterdir()` 里含 comments.jsonl 的目录）。out/10.31 的组织是 `<平台>/segN/`，seg 在第二层，所以根目录下一个都匹配不到；素材本身没问题（9 段 comments.jsonl、summary.json 的 video 路径都在盘上可读）。",
-    "fix": "把每个平台目录各当一个 run 传给 --runs（支持 nargs=\"+\"）：`python3 -m livepipe.dataset review --runs out/10.31/抖音 out/10.31/视频号 out/10.31/快手 --out out/10.31/dataset`。撞库结果 目录没有 seg，别传。已用 scan_runs 验证：9 段 / 5870 条，fps 均能读出。",
-    "tags": [
-      "dataset",
-      "review",
-      "scan_runs",
-      "cli_usage",
-      "layout"
-    ]
-  },
-  {
-    "date": "2026-11-08",
-    "error_message": "交付认人逻辑不能只按昵称，也不能一律按 (昵称, 等级标)：用户要求「直播[账号]得区分匿名和非匿名，匿名的等级标得一致」。",
-    "root_cause": "`account_key` 只有两档：username（只看昵称 ⇒ 打码昵称 `爱**` 底下几十个人被并成一个账号）和 nickname_level（一律拆等级 ⇒ 不打码昵称只要 OCR 等级读错/漏读，同一个人就被拆成两个账号）。同一场直播里匿名/非匿名混着出现时两档都不对。",
-    "fix": "account_id 新增 `KEY_NICKNAME_LEVEL_IF_MASKED=\"nickname_level_if_masked\"` + `is_masked()`（末尾星号 * / ＊）：`level_of(comment, split_panels, masked_panels)` 对 masked_panels 里的**打码昵称**取等级标、对**不打码昵称**一律返回 \"\"。配置链：config/panels 新增 `masked_identity_panels()`、`identity_panels()` 同时包含两种口径；args 新增 `identity_masked`；user_filter 新增 `--identity-masked` 并传给 `group_accounts`；remedy_badges 的 check_cache/new_level_index 同步。【更正 2026-11-08】当时写成「5 份 09-05 配置已设 if_masked」，实际按素材核过：整场打码的走 `nickname_level`（风云A9L渠道_抖音 99% 行打码）、整场不打码的保持 `username`（A9L视频号 0%、猎鹰抖音 0.2%、猎鹰快手 0%）；只有匿名/非匿名**混着出现**的场次才用 `nickname_level_if_masked`。",
-    "tags": [
-      "account_id",
-      "account_key",
-      "masked",
-      "nickname_level",
-      "user_filter",
-      "qualify",
-      "config"
-    ]
-  },
-  {
-    "date": "2026-11-08",
-    "error_message": "交付树 `all_users_正面_3张以上/` 里 `小___` 目录混进别的匿名用户（`健***`/`爱***` 等都并进 `小***`）；`木___-5` 与 `木___◆15-11` 其实是同一个人却没并成一个账号。",
-    "root_cause": "两处。① 被打码昵称当普通昵称做模糊归一：`consolidate_users` 只要相似度 ≥0.7 且共用 ≥2 条正文就并 —— 打码名长度 3~4、只差第一个字时 similarity≈0.75，模板化直播里任意两号共用文案又很常见，于是 `小***`/`健***`/`爱***` 等 51 个名字被并进 `小***`（67 条 rename）。② 药丸数字被 OCR 并进昵称（`15木***`，badge_text 为空）时，改名到 `木***` 但 level 仍是 \"\"，这 5 条落进 `(木***, \"\")`，与读到等级的 `(木***,15)` 成了两个目录。",
-    "fix": "`account_id.visible_name()`（星号前那一截）。段内 `normalize_username_alias` 与跨段 `consolidate_users` 都加打码分支：可见部分逐字 100% 相同 + 两边等级标都读到且一致才并；形近/大小写/共用正文对打码名一律关闭。`consolidate_users(promote_prefix_level=)`：按等级认人时把数字药丸前缀补回 level（`15木***`→level 15），`qualify` 用 users.json 的 identity_panels 决定是否开。自检：跨段 28 项、解析 193 项（新增 4 条打码回归）、account_id 38 项。重跑 `--only qualify,export,collect`：103 个账号，`木___◆15-16`、`健___◆7-18`、`小___` 各档只剩 `小***`，rename 只剩 11 条数字药丸前缀 + 1 条 `大**→大***`。",
-    "tags": [
-      "account_id",
-      "masked",
-      "visible_name",
-      "merge_segments",
-      "align",
-      "badges",
-      "qualify",
-      "false_merge"
-    ]
-  },
-  {
-    "date": "2026-11-08",
-    "error_message": "交付树里 `咕___◆4-44` 与 `咕___-7` 被拆成两个账号，实际是同一个人（用户确认；导出图里该行明确写着 `◆4 咕***：这波宠粉必须给满分`）。",
-    "root_cause": "`咕***` 有 7 条评论的等级药丸在屏幕上清晰可见，但整屏 det+rec 漏读（badge_text=None），dedup 的跨帧补票也没补到（同一条评论的其它帧同样没读出）。交付按 (昵称, 等级标) 认人 ⇒ 这 7 条落进 `(咕***, \"\")`，与读到 ◆4 的 44 条分成两个目录。配置里 `parse.badge_reread` 是默认关闭的，所以没有任何机制回原帧按药丸带重读。",
-    "fix": "在 `09-05风云A9L渠道_抖音.json` 的 parse 段打开 `\"badge_reread\": true`，然后从 rows.jsonl 复算：`run --only parse,filter,qualify,export,collect`。二次读数（只跑识别、跳过 det、跨帧 ≥2 票）在三段共补了 82+24+19=125 条，自证一致率 98.0%/100%/98.8%。结果：`咕***◆4` = 50 条，`咕___-7` 消失；20 个无等级目录只剩 8 个（其余都能回读出等级并并入真账号）。剩余的 `N***`/`魂***`/`小***` 等无等级目录经查导出图确认**屏幕上真的没有粉丝团药丸**（不是漏读），`(昵称, \"\")` 档是正确结果。",
-    "tags": [
-      "badge_reread",
-      "badge_ocr",
-      "account_key",
-      "nickname_level",
-      "qualify",
-      "collect",
-      "false_split"
-    ]
-  },
-  {
-    "date": "2026-11-09",
-    "error_message": "09-06 猎鹰智驾快手配置里 `kuaishou_large` 档案显式写 `\"x_ignore_from\": null`，parse 一跑就崩：`TypeError: float() argument must be a string or a real number, not 'NoneType'`（livepipe/parsing/ocr/overrides.py:_apply_panel_override）。",
-    "root_cause": "`_apply_panel_override` 对 `y_phase / x_text / x_ignore_from / badge_span` 一律 `int(round(float(merged[k])))`，只判断键在不在、没判断值是不是 None；而 CONFIG.md 明确写 `x_ignore_from` 类型是 `int | null`，`null` = 关闭浮层闸，是合法值。以前没暴露是因为旧配置都用「不写这个键」而不是「显式写 null」。",
-    "fix": "改成 `if merged.get(k) is not None:`（None 保留原样，交给下游 `panel.get(...)` 判空）。同一份配置里 1968×3150 大档还踩了第二个坑：`x2_from=\"window\"` 的窗口右沿只认全局 `panels.auto.frame_width`（本配置只能是 720），会把 1968 宽的画面裁在 720 ⇒ 大档改用 `x2_from=\"content\"`（rect x2=1968 作上界）。修后解析自检 193 项全过，快手大档 60s 切片抽出 18/23 条评论、无系统行残留。",
-    "tags": [
-      "overrides",
-      "x_ignore_from",
-      "null",
-      "panel_config",
-      "crop",
-      "x2_from",
-      "frame_width"
-    ]
-  },
-  {
-    "date": "2026-11-09",
-    "error_message": "用户纠正：撞库池子只含「有正面评论」的账号 —— 只发负面/中性评论的人在直播里明明出现过却撞不出来（10.31 抖音池子 1633，实际评论账号 2204）。",
-    "root_cause": "load_stream_accounts 只读 seg*/users.jsonl（filter 产物，按 min_positive≥1 条正面筛过）；撞库的匹配本身不看评论内容，池子却继承了 filter 的情绪门槛，负面/中性评论者被静默排除。",
-    "fix": "sources.load_seg_accounts：优先读 seg*/comments.jsonl（parse 产物，全部评论），用 user_filter.group_accounts 按 (昵称, 等级标) 重建账号（排除词/identity_panels/identity_masked 从段 users.json 抄，与 filter 同口径），评论标签按平台 judgments.jsonl 回填（缺的按中性）；无 comments.jsonl 的老产物退回 users.jsonl 并告警。render 同步：零正面命中按正面/中性/负面全部标签现补图（否则 export 一张都挑不出）。另加 --video-map 前缀重映射，素材盘目录挪动后 summary.json 里的旧视频路径失效也能补图。自检 92→106 项。",
-    "tags": [
-      "list_match",
-      "match",
-      "stream_pool",
-      "comments",
-      "positive_only",
-      "render",
-      "video_map"
-    ]
-  },
-  {
-    "date": "2026-11-10",
-    "error_message": "用 PyAV 做无损 stream copy 裁剪录屏尾段时，`out.add_stream(template=in_stream)` 报 `TypeError: add_stream() takes at least 1 positional argument (0 given)`。",
-    "root_cause": "PyAV 18.1.0 移除了 `add_stream()` 的 `template=` 关键字（旧版 PyAV 可用）；新 API 改为独立的 `add_stream_from_template()`。",
-    "fix": "改用 `out.add_stream_from_template(in_stream)`（等价于按输入流的编解码参数建输出流，可直接 stream copy）。2026-09-09 猎鹰批次的三个 `*_live.mp4` 裁剪副本即用此法生成；`add_stream(in_stream.codec_context)` 也可以，但模板法更明确。",
-    "tags": [
-      "pyav",
-      "stream-copy",
-      "trim",
-      "media",
-      "api-change"
-    ]
-  },
-  {
-    "date": "2026-11-10",
-    "error_message": "对 1968×3150 的长录屏调用 `cv2.VideoCapture.set(cv2.CAP_PROP_POS_FRAMES, near_end)` 返回 False，无法定位到末段取帧。",
-    "root_cause": "OpenCV 的 FFmpeg 后端对超大分辨率 / 长 GOP 文件不能可靠地按帧号随机定位，`set` 直接失败（返回 False），随后 `read()` 拿到的不是目标位置。",
-    "fix": "改用 PyAV：`container.seek(int(t * av.time_base))` 定位到目标附近，再逐帧解码取最后一帧（`frame.to_ndarray(format='bgr24')`）。本次快手 1968×3150 末段裁剪 / 末帧确认即用此法。",
-    "tags": [
-      "pyav",
-      "opencv",
-      "seek",
-      "video",
-      "large-resolution"
-    ]
-  },
-  {
-    "date": "2026-11-10",
-    "error_message": "快手 1968×3150 长录屏 `16：11-17：06.mp4`（55.3min）前段 OCR 正常、后段整段读不出（画面上下颠倒），但 ffprobe 显示文件没有 rotation 元数据。",
-    "root_cause": "文件不是整段旋转：前 260.6s 画面正立，之后编码进画面的像素本身上下颠倒（rotation=0）。对整文件加 `-display_rotation 180` 会把正立的前段也翻倒，不加则后段不可读。",
-    "fix": "按翻转点拆成两个无损流拷贝：正立段 `ffmpeg -i 原 -t 260.6186 -map 0 -c copy a_upright.mp4`；倒置段 `ffmpeg -ss 260.6186 -display_rotation 180 -i 原 -map 0 -c copy b_rot180.mp4`（OpenCV 默认 CAP_PROP_ORIENTATION_AUTO=1，读帧自动转正）。切点取翻转后的第一个关键帧 260.6186s；配置里该文件拆成两段（快手 7 段）。已用 OCR 验证 b 段 16:16–17:06 时间戳/评论均可读。",
-    "tags": [
-      "ffmpeg",
-      "rotation",
-      "opencv",
-      "video",
-      "screen-recording",
-      "kuaishou"
-    ]
-  },
-  {
-    "date": "2026-11-10",
-    "error_message": "09-10 快手 720×1560 短切片（seg1 t=1800~1920s）的 comments.jsonl 里出现匿名垃圾行（`「官方扶持！` / `加「官方扶持」` / `来白短视频` / `来白推` / `消风…丝团灯牌`），以及 `4粉丝团清风徐来` 这类带粉丝团药丸前缀的假账号。",
-    "root_cause": "① 进房/粉丝团灯牌通知的 OCR 变体（官方扶持、来白、丝团灯牌）不在 overlay_cards 短语表里；② `清风徐来在粉丝农场收获了金萝卜！` 那一行被 group_rows 判成小数槽位的折行，走 continuation 分支绕过 classify_line 的 overlay_cards；③ `N粉丝团` 药丸与昵称被 OCR 并成一个文字框（x1=126 > x_text=105），前缀留在用户名里，现有 badge_alias 只在同句有干净读法时归一。",
-    "fix": "配置层：`09-10猎鹰智驾_快手.json` 两档 overlay_cards 追加 `官方扶持|^来白|丝团灯牌|团灯牌`；短切片逐条复测命中，真评论 `昔梦美食：我爸那辈人就信奇瑞发动机` 不命中。②③ 是管线既有行为，配置无开关，已在配置文件头与 STATUS 注明边界；全量跑完后按 users.jsonl 里的 `*粉丝团*` 账号人工核对，若量大再考虑在 parsing/text/badges.py 扩展 `_FAN_BADGE_RE` 支持 `粉丝团`。",
-    "tags": [
-      "kuaishou",
-      "overlay_cards",
-      "ocr",
-      "config",
-      "livepipe",
-      "09-10"
-    ]
-  },
-  {
-    "date": "2026-11-10",
-    "error_message": "09-12 CTCC 三份末段第一次裁切（1507.5 / 1742.4 / 6905.6s）的末帧仍是「直播已结束」页；抖音末帧甚至是整屏广告（`万能账户悄悄吃掉你的收益` 那一屏），不重裁会被 OCR 读成大量匿名评论。",
-    "root_cause": "直播终点是用 cv2.VideoCapture.set(CAP_PROP_POS_MSEC) 采样得到的；该定位在这些长录屏上不可靠（本仓库已有同类记录），采到的「live」点实际已经越过直播终点。另外「直播已结束」四个字比底部输入栏消失晚 2~3s，按它判也会多切一点。",
-    "fix": "改用 PyAV `container.seek(int(t*av.time_base))` 解码取帧；判据改为**底部输入栏**（抖音/快手 `说点什么`、视频号 `聊一聊`）在不在，对终点做 0.5s 二分。实测最后直播点 1505.34 / 1738.26 / 6903.02s，各留 0.2s 余量重裁为 1505.1 / 1738.0 / 6902.7s；三份末帧复核 OCR 均有输入栏、无「直播已结束」，配置与 .wolf 文档同步更新。",
-    "tags": [
-      "09-12",
-      "ctcc",
-      "trim",
-      "pyav",
-      "opencv",
-      "ocr",
-      "livepipe"
-    ]
-  },
-  {
-    "date": "2026-11-11",
-    "error_message": "远程批次 09-10 视频号：./run.sh 的建表步骤四个平台全部「跳过（build.enabled=false）」，随后 parse 报「表情表 /root/livepipe_batches/09-10猎鹰智驾_视频号/out/wechat_emoji/wechat-emoji.json 里一条可用的模板都没有（图没下全？）」，该面板跳过表情识别。",
-    "root_cause": "两层叠加：① emoji.tables.*.build.enabled 的默认值是 false（livepipe/config/defaults.py），09-10 配置没有写 emoji 段 ⇒ run.sh 特意跑的 --only emoji_tables 只打「跳过」空转，远程不下载任何表情图；② upload_livepipe_ssh.py 在上传表情表时只加入 *-emoji.json 一个文件，不传同目录 img/（109 张 png / 888K）⇒ gallery.load_emoji_gallery 按 <表目录>/img/<img> 找图，远程 109 条记录全 missing，gal 为空抛 SystemExit，video_rows 捕获后降级为「跳过表情识别」。",
-    "fix": "在 09-10 配置里加 emoji.tables.wechat.build.enabled=true（深合并，只覆盖这一个字段），重传后远程 ./run.sh --only emoji_tables 从 codeload.github.com 拉 4.7MB tarball、解出 109 张 png 到 <base_dir>/out/wechat_emoji/img 并重建表；远程 load_emoji_gallery 验证 109 个模板、阈值 0.8/0.85。注意建表脚本无图片缓存，每次 run.sh 都会重下，需要时用 LIVEPIPE_SKIP_EMOJI=1。/ 待办：upload_livepipe_ssh.py 传表时应把 img/ 一起纳入上传计划。",
-    "tags": [
-      "09-10",
-      "wechat",
-      "emoji",
-      "emoji_tables",
-      "ssh-upload",
-      "livepipe",
-      "remote"
-    ]
-  },
-  {
-    "date": "2026-11-11",
-    "error_message": "同一根因波及 09-10 及以后所有批次：抖音 4 份（09-10/09-12/09-13/10-31）与视频号 09-12/09-13/10-31 的配置都没有开 build.enabled，远程批次既没有 img/、也不会自建表。",
-    "root_cause": "与 09-10 视频号同因：upload_livepipe_ssh.py 只传 *-emoji.json、不传 img/；而这些配置要么没写 emoji 段（抖音/视频号），要么 build.enabled=false。",
-    "fix": "给 7 份配置补 emoji.tables.<src>.build.enabled=true（抖音 214 张走 www.douyin.com 官方表情接口，约 1 分钟；视频号 109 张走 codeload.github.com tarball）。服务器实测：抖音 214、快手 207（原本就开着）、视频号 109 全部建表成功；10-31 两份因外置盘未挂载，check 跳过视频存在性，用 _parse_json + _deep_merge 单独验证语法与开关。",
-    "tags": [
-      "09-10",
-      "09-12",
-      "09-13",
-      "10-31",
-      "douyin",
-      "wechat",
-      "kuaishou",
-      "emoji_tables",
-      "remote"
-    ]
-  },
-  {
-    "date": "2026-11-11",
-    "error_message": "09-16 素材量版式时，用 PyAV 按 t 秒抽帧，t=60/300/900/1500/2100 抽出来的帧竟然完全相同（评论内容 40 分钟不变），差点把片尾的评论列表当成整场的版式。",
-    "root_cause": "container.seek(offset, stream=st) 的 offset 单位是 **stream.time_base**（本批 1/90000），不是微秒。按 int(t*1_000_000) 传，等价于 seek 到 1111 分钟之后 ⇒ 每次都落到片尾最后一帧。",
-    "fix": "改成 c.seek(int(t / float(st.time_base)), stream=st)，再逐帧 decode 到 pts>=t；修正后 t=60/300/900/1500/2100 返回 60.02/300.00/900.02/1500.02/2100.01s。measure/scan 脚本（/tmp 下的临时脚本）同步改。",
-    "tags": [
-      "pyav",
-      "seek",
-      "time_base",
-      "measure",
-      "09-16",
-      "老章拆车"
-    ]
-  },
-  {
-    "date": "2026-11-11",
-    "error_message": "跑 09-14艾瑞泽8CTCC_视频号 时 parse 第一步崩：ModuleNotFoundError: No module named 'rapidocr_onnxruntime'；换成正确的解释器再跑，seg1 又变成『已有 rows.jsonl ⇒ 复算』并产出 0 条评论。",
-    "root_cause": "两件事叠在一起：① 用户用的是 base conda 的 `python`（/home/puyu/anaconda3/bin/python），OCR 依赖 rapidocr_onnxruntime 只装在 vlx 环境；② 之前中断的运行在 <段目录>/rows.jsonl 留下 **0 字节文件**，而 config/paths.py:segments 只判 `rw.exists()` 就把它当复算输入 ⇒ 跳过 OCR、从空文件复算出 0 条评论（还会把已有 comments.jsonl 覆盖成空）。",
-    "fix": "① 用 /home/puyu/anaconda3/envs/vlx/bin/python 跑（每份配置头部都写了 P=…）；② 删掉 0 字节的 rows.jsonl（本次 seg1/seg2）再 `--only panels,parse`。代码层待改：`rw.exists()` 应同时判 `rw.stat().st_size > 0`，否则中断过的主机永远算不出评论且不报错。",
-    "tags": [
-      "livepipe",
-      "rows",
-      "resume",
-      "0-byte",
-      "conda",
-      "rapidocr",
-      "09-14",
-      "视频号"
-    ]
-  },
-  {
-    "date": "2026-11-11",
-    "error_message": "09-22 微博 590×1280 首次按评论行距 78.5 解析：60s 切片 33 条唯一评论里 31 条「多行合并」，用户名把「榜N」和后半句一起吞掉、正文跨两条评论粘连（`沟里六块腹肌的奶茶：我不如加点钱上风云了，推 灵活看不过来来了：…`），text_box 高达 338px。",
-    "root_cause": "row_pitch 取了**评论行距** 78.5，而折行续行只离首行 26px（0.33 个行距）⇒ 低于 group_rows 把「同一视觉行的兄弟碎片」认领进来的 0.4×pitch 闸（31.4px）。续行被认成折行后，把它的首行当 sib 一起塞进 k±0.5 小数槽；assemble_row 按 x1 排序（续行 x1=27 < 首行 x1=28）⇒ 顺序倒置，再叠上下一条评论的头就粘成一长句。写 52（单行评论间距）会好一些但两行评论与下一条差 1.51 个行距，实测丢 8 条。",
-    "fix": "row_pitch 取**评论行距的一半** 39.2：两行评论正好 2 槽、单行评论 1.32 槽、续行 0.66 槽（>0.4 不被当 sib、<0.73 过续行闸）。同一 60s 切片实测 44 条唯一评论（78.5→33、52→36），用户名/正文顺序正确、无重复；裁切 6 条为面板顶部首行已滚出的孤续行。",
-    "tags": [
-      "livepipe",
-      "微博",
-      "weibo",
-      "row_pitch",
-      "wrap_at_text_left",
-      "assemble_row",
-      "09-22",
-      "奇瑞QQ3"
-    ]
-  },
-  {
-    "date": "2026-11-14",
-    "error_message": "09-22 视频号三份批次首次 batch_local --apply 全部 rc=1：parse 报 ModuleNotFoundError: No module named 'rapidocr_onnxruntime'；修好解释器后重跑又在 qualify 报「一段的用户表都没有」，parse 显示「解析: 0 条评论」。",
-    "root_cause": "两段独立问题：① batch_jobs.local.json 没写 conda_env，生成的 run.sh 用 base 解释器，base 没装 rapidocr；② 第一次失败时 parse 已创建 0 字节 rows.jsonl，paths.segments() 只看 rw.exists() ⇒ 重跑走「零 OCR 复算」从空文件解析出 0 条评论。另：vlx 激活钩子引用未绑定变量 NVCC_PREPEND_FLAGS，run.sh 的 set -u 会让 conda activate 整段中止。",
-    "fix": "① batch_jobs.local.json 设 conda_env=vlx（/home/puyu/anaconda3/envs/vlx/bin/python）；② livepipe/config/paths.py segments()：rows.jsonl 要求 size>0 才算已有行序；③ batch_local.py / upload_livepipe_ssh.py 生成的 run.sh 在 conda activate 前后 set +u / set -u；④ batch_local.py --retry-failed 能真正重启 phase=failed/stale 的任务，--overwrite 强制重新组装并重写 run.sh。",
-    "tags": [
-      "batch_local",
-      "conda",
-      "vlx",
-      "rapidocr_onnxruntime",
-      "rows.jsonl",
-      "resume",
-      "qualify",
-      "09-22",
-      "奇瑞QQ3"
-    ]
-  },
-  {
-    "date": "2026-11-15",
-    "error_message": "撞库补图时 `--video-map` 不生效：export 报 PermissionError [Errno 13] Permission denied: '/root/livepipe_batches/09-16老章拆车_抖音/videos/老章说车/19：40-20：20.mp4'。",
-    "root_cause": "``render._resolve_video`` 先用 ``Path(video).is_file()`` 试探 summary.json 里的旧路径；旧路径父目录 ``/root`` 无读权限时 ``stat`` 抛 ``PermissionError``，函数在进入 ``video_map`` 循环前就异常退出，重映射永远轮不到。",
-    "fix": "新增 ``_isfile()`` 包装 ``try/except OSError``，原路径与重映射候选都用它；自检加一条「路径中间是普通文件（NotADirectoryError）」覆盖异常分支。",
-    "tags": [
-      "list_match",
-      "撞库",
-      "--video-map",
-      "render_missing",
-      "PermissionError",
-      "/root"
-    ]
-  },
-  {
-    "date": "2026-11-15",
-    "error_message": "verify 报「各段导出目录的平台名不一致（kuaishou_large、快手）」：export 按档案名建了 kuaishou_large/kuaishou_480/kuaishou_720/douyin_app_480/weibo_app 目录，没落到中文平台目录。",
-    "root_cause": "配置给新版式起了档案名（kuaishou_480/kuaishou_720/kuaishou_large/douyin_app_480/weibo_app）当面板 platform，但 PLATFORM_CN（export_user_images/common.py 与 verify_run/common.py 两处副本）没收这些名字，platform_dir() 原样透传 ⇒ 同一平台拆成两个目录名。",
-    "fix": "两处 PLATFORM_CN 同步补 5 个别名（kuaishou_480/kuaishou_720/kuaishou_large→快手，douyin_app_480→抖音，weibo_app→微博），自检补 5 条断言；盘上 24 个段级导出目录直接 mv 成中文名（manifest 内 rel 路径不含平台段，改名安全）。09-06 快手、09-10 快手、09-22 微博 verify 转 0 错误 0 警告。",
-    "tags": [
-      "export",
-      "verify",
-      "PLATFORM_CN",
-      "平台名",
-      "档案名",
-      "collect"
-    ]
-  },
-  {
-    "date": "2026-11-16",
-    "error_message": "全量撞库重跑后，09-05风云A9L、09-06、09-07 仍有大量「仅直播命中」和「未命中最近账号」补不了图：export 报「取原帧要视频：summary.json 里没有 video，用 --video 指定（当前 '/home/puyu/work/data/...'）」。",
-    "root_cause": "重跑脚本给所有场次共用一份 --video-map 列表，但列表只覆盖 /root/livepipe_batches/... 前缀（远程批次）；这三批是本地老批次，summary.json 里记的是 /home/puyu/work/data/...，重映射匹配不上，回落到不存在的旧路径。素材实际都在 /run/media/puyu/MyDisk 下且文件名一致。",
-    "fix": "补 --video-map /home/puyu/work/data=/run/media/puyu/MyDisk 后重跑 09-05风云A9L下午、09-06上午/下午、09-07上午/下午 5 场，rc=0 且补图警告清零（09-05风云A9L 未命中最近图 12→20 账号，09-06 抖音段、09-07 快手段全部出图）。09-05猎鹰上午因素材在未挂载的 A1B7-2982，暂无法补。",
-    "tags": [
-      "match",
-      "render",
-      "video-map",
-      "素材路径",
-      "补图",
-      "work/data"
-    ]
-  },
-  {
-    "date": "2026-11-16",
-    "error_message": "新批次 2026-0930-1006《全球车的中国路》素材目录名与实际平台不符：9.30「快手/」里是视频号录屏、「视频号/」里是快手录屏；10.02「快手/1」里是抖音录屏。按目录名写配置会把行距/表情表配错，整片认不出。",
-    "root_cause": "录屏归档按设备/批次编号命名（1/2 子目录混装），目录名不是平台事实；同一天三个平台的录屏被交叉放进不同文件夹。",
-    "fix": "写配置前先 OCR 一帧按画面关键词判平台（视频号=`聊一聊`；快手=`小时榜`/`L1成就馆`/`打卡领亲密值`；抖音=`人气榜`/`人气票`），按实际平台重新分组；配置头保留来源目录，便于复核。16 份配置全部按实际平台生成。",
-    "tags": [
-      "livepipe",
-      "config",
-      "platform",
-      "素材归档",
-      "全球车的中国路"
-    ],
-    "verified": {
-      "date": "2026-11-16",
-      "how": "对 52 段逐段 OCR 分类并按实际平台重建 16 个分组；三平台各做 120s 试跑（抖音 57 / 快手 37 / 视频号 15 条唯一评论）。",
-      "result": "平台判定与抽帧目检一致；9.30 两个文件夹内容互换、10.02 快手/1=抖音 已确认。"
-    }
-  },
-  {
-    "date": "2026-11-16",
-    "error_message": "视频号配置的评论 rect 顶端压在场次横幅上：`第三站（10.5-6日）：奇瑞QQ-…` 带冒号被当评论读进交付（用户名=`第三站…`）；右下「若主播7天内再次开播 / 提醒一次」订阅卡也被并进上一条评论。",
-    "root_cause": "locate 的 y1 取首条含冒号行再上放 80px，视频底部的场次横幅本身带冒号 ⇒ 被当成评论行；订阅卡文字块左沿≈450，旧 x_ignore_from=500 拦不住。",
-    "fix": "逐段 OCR 找横幅行（`第[一二三…]站`/`主驾开播`/`安全驾`，块宽>200px），rect y1 抬到横幅底+3（视频号约 631–634）；视频号 x_ignore_from 改 440（评论块 x1≤100、订阅卡 x1≈450）；overlay_cards 补 `若主播7天|再次开播|提醒一次`。",
-    "tags": [
-      "livepipe",
-      "panels",
-      "rect",
-      "banner",
-      "wechat_app",
-      "全球车的中国路"
-    ],
-    "verified": {
-      "date": "2026-11-16",
-      "how": "10.06 视频号 120s 试跑（调整前/后各一次）比对 comments.jsonl。",
-      "result": "调整前 16 条（含横幅假评论 + 一条被卡片串接的评论）；调整后 15 条，横幅/订阅卡均不再出现。"
-    }
-  },
-  {
-    "date": "2026-11-16",
-    "error_message": "用 `--print-config` 生成的临时切片配置跑 parse 时，实际解析的是原始整段视频，并把 rows.jsonl 写进真实产出目录（而不是 /tmp 的切片输出）。",
-    "root_cause": "`--print-config` 输出带有内部缓存键 `_videos` / `_segments` / `_judgments_cache`；`segments()` 见到 `_segments` 就直接返回，忽略后来修改的 `input.videos` / `output.dir`。",
-    "fix": "生成临时切片配置时先剔除所有 `_` 开头的键，再改输入/输出；误跑进程已停止，保留 seg1 的部分 rows.jsonl（1811 行 / 前 1126.8s）供正式跑 `--resume` 续用。该经验已记入 cerebrum。",
-    "tags": [
-      "livepipe",
-      "config",
-      "print-config",
-      "slice",
-      "segments"
-    ],
-    "verified": {
-      "date": "2026-11-16",
-      "how": "对比 /proc/<pid>/fd：fd 8 打开原始视频、fd 3 写入真实 out 目录；剔除 `_` 键后重跑 60s 切片。",
-      "result": "两个切片按 /tmp/lp1025check/out3 输出正常跑完（seg1 15 条 / seg2 12 条唯一评论）；真实 seg1 只留下可续跑的 rows.jsonl。"
-    }
-  },
-  {
-    "date": "2026-11-17",
-    "error_message": "迁移 out 到外置盘时，路径改写脚本重复运行，给 66 份 JSON 配置各插入了两行 \"base_dir\"。",
-    "root_cause": "insert_base_dir() 只根据配置结构（默认表情表缺 path）决定插入，没有先检查文件中是否已存在 \"base_dir\" 键 ⇒ 脚本不幂等，第二次运行重复插入。",
-    "fix": "/tmp/rewrite_out_paths.py 的 insert_base_dir() 开头加 re.search(r'^\\s*\"base_dir\"\\s*:', t, re.M) 命中即返回；再写去重脚本删掉重复行（保留一行）。",
-    "tags": [
-      "json",
-      "config",
-      "base_dir",
-      "idempotency",
-      "migration",
-      "out"
-    ],
-    "verified": {
-      "date": "2026-11-17",
-      "how": "重跑改写脚本输出 changed 0 files；grep -c base_dir 每份配置恒为 1；用 livepipe.config.load(check_videos=False) 校验可加载配置的 output.dir 与 emoji 路径全部在新根。",
-      "result": "88 份配置中 77 份正常加载，11 份加载失败与改动前完全一致（历史遗留空 input / 示例配置）。"
-    }
-  },
-  {
-    "date": "2026-11-17",
-    "error_message": "livepipe oss --selftest 在 finalize 用例崩溃：OssIngestError: 待收尾文件不存在：.../gate.mp4.part。",
-    "root_cause": "tests/README 要求“探不到时长就拒绝收尾”，ingest.finalize_part 默认却允许 duration_s=None 并改名；首个用例改名后，后续用例复用同一 .part 报不存在。三方语义不一致。",
-    "fix": "finalize_part 默认要求 duration_s>0，新增 allow_no_duration / --allow-no-duration 逃生阀；expect_duration 始终优先；selftest 拆独立文件并补 0/负数/NaN 用例。",
-    "tags": [
-      "oss_ingest",
-      "ingest",
-      "selftest",
-      "duration",
-      "semantics"
-    ],
-    "verified": {
-      "date": "2026-11-17",
-      "how": "python3 -m livepipe oss --selftest；并跑 selftest_manifest / selftest_sync。",
-      "result": "299 项全过，EXIT=0。"
-    }
-  },
-  {
-    "date": "2026-11-17",
-    "error_message": "10-19 六个 _live 裁尾段 trim_s 全为 null，P1 上传清单缺裁尾区间。",
-    "root_cause": "_trim_range 只认配置 start+duration 或文件名 _<start>-<end>；10-19 的 dy_qq_16-31-17-00_live.mp4 两者都没有，直接 return None。",
-    "fix": "文件名校验失败但已探到有效 duration_s 时，回退 [start or 0, start+duration_s]；补自检用例。",
-    "tags": [
-      "oss_ingest",
-      "trim_s",
-      "manifest",
-      "10-19"
-    ],
-    "verified": {
-      "date": "2026-11-17",
-      "how": "重生成 10-19奇瑞创新大会_抖音奇瑞汽车.json。",
-      "result": "seg5 trim_s=[0.0, 5455.716033]；6 个 media 裁尾均为 0-<duration>。"
-    }
-  },
-  {
-    "date": "2026-11-17",
-    "error_message": "P0 上传清单 2 个整段 dst 丢失事件目录：~/oss-bucket/直播data/录屏/9.30/...（应为 .../录屏/2026-0930-1006《全球车的中国路》/9.30/...）。",
-    "root_cause": "生成脚本一度把索引根放宽为父目录 直播data/录屏（412 对象），dst 少了 event 层；同时两个事件的 81 个对象混在同一候选池，存在跨事件同字节误配风险。",
-    "fix": "两批各自用事件根建索引（global 51 / 1019 30），匹配限定事件内；dst 用父根+事件目录拼接；脚本加 CSV 29 行/P1 字节/trim_s 非空硬校验。",
-    "tags": [
-      "oss_inventory",
-      "p1",
-      "dst",
-      "index",
-      "cross-event"
-    ],
-    "verified": {
-      "date": "2026-11-17",
-      "how": "两遍 scripts/build_oss_inventory.py --out-dir /tmp/idem1|2；diff -r；核对 CSV。",
-      "result": "exit 0/0，diff 为空；29 行、46,520,729,506 B；2 个 full dst 含事件目录。"
-    }
-  },
-  {
-    "date": "2026-11-17",
-    "error_message": "P0 summary 的 coverage.indexed_videos 写 51，映射引擎实际只有 50：0 字节百度云临时文件被算进索引。",
-    "root_cause": "scripts/build_oss_inventory.py 的 scan_oss_entries 只按视频扩展名过滤，没有复用 manifest 的临时名/0 字节规则。",
-    "fix": "scan_oss_entries 复用 common.is_temp_name 并跳过 size<=0；两批改为 50/30、合计 80；README 定义“可用视频”。",
-    "tags": [
-      "oss_inventory",
-      "coverage",
-      "temp-file",
-      "review"
-    ],
-    "verified": {
-      "date": "2026-11-17",
-      "how": "重跑 build_oss_inventory.py 并核对 summary.coverage",
-      "result": "global 50 / 1019 30 / total 80；53/27/2 与字节不变"
-    }
-  },
-  {
-    "date": "2026-11-17",
-    "error_message": "P1 补传后重跑 P0 脚本得到 55/0，却因基线只认 53/2 而 EXIT 1，操作者做完补传反而拿不到绿色验收。",
-    "root_cause": "acceptance.state 写死“待 P1 补传”，校验只接受一套 EXPECTED，phase 没有按实际数字判定。",
-    "fix": "新增 P1_EXPECTED（55/0/27 行/40,069,546,585 B），detect_phase 整组吻合才切换；acceptance.phase/state 自动生成；补传后用 --verify-uploads 核 dst 字节。",
-    "tags": [
-      "oss_inventory",
-      "acceptance",
-      "p1",
-      "exit-code"
-    ],
-    "verified": {
-      "date": "2026-11-17",
-      "how": "55 个稀疏文件搭 P1 镜像跑脚本；另跑 verify_upload_rows 正负例",
-      "result": "P1 镜像 55/0/27 EXIT 0、phase=p1；缺 27 个副本身 EXIT 1"
-    }
-  },
-  {
-    "date": "2026-11-17",
-    "error_message": "verify-media 对非视频/损坏成品探不到时长时仍打印 PASS 并返回 0。",
-    "root_cause": "_cmd_verify_media 把 duration None 当作可接受状态。",
-    "fix": "默认输出 UNKNOWN 并返回 1；新增 --allow-unknown-duration 显式放行；README/usage 同步。",
-    "tags": [
-      "oss_ingest",
-      "verify-media",
-      "false-positive",
-      "review"
-    ],
-    "verified": {
-      "date": "2026-11-17",
-      "how": "selftest 新增 2 项并全量跑",
-      "result": "无时长 EXIT 1；加标志 EXIT 0；310 项全过"
-    }
-  },
-  {
-    "date": "2026-11-17",
-    "error_message": "只有裁尾段的配置对着空 OSS 根 audit 仍打印“结论：PASS”，看起来像补传已完成。",
-    "root_cause": "audit 的 missing 只统计非裁尾段，PASS 文案没有说明裁尾副本不在检查范围。",
-    "fix": "有裁尾时 PASS 改为“清单完成：…… N 段裁尾副本不在本次检查内”；P1 落盘用 build_oss_inventory.py --verify-uploads。",
-    "tags": [
-      "oss_ingest",
-      "audit",
-      "trim",
-      "semantics"
-    ],
-    "verified": {
-      "date": "2026-11-17",
-      "how": "空根 + 09-30 快手（2 裁尾）实跑；--verify-uploads 跑 P1 镜像",
-      "result": "文案带范围说明；落盘缺 27 → EXIT 1"
-    }
-  },
-  {
-    "date": "2026-11-17",
-    "error_message": "显式 --oss-root 指向不存在路径时 audit 只报全量缺失，没有“根不存在/检查挂载”的提示。",
-    "root_cause": "resolve_oss_root 对显式路径不校验存在性（strict 只作用于自动候选）。",
-    "fix": "strict 模式下显式路径不是目录即抛 OssIngestError；check-env 继续用 strict=False。",
-    "tags": [
-      "oss_ingest",
-      "root",
-      "error-message",
-      "review"
-    ],
-    "verified": {
-      "date": "2026-11-17",
-      "how": "python3 -m livepipe oss audit 10-04... --oss-root /tmp/NO-SUCH-OSS",
-      "result": "打印“显式 OSS 根不存在”，EXIT 1；自检 310 全过"
-    }
-  },
-  {
-    "date": "2026-11-17",
-    "error_message": "配置加载失败走 JSONC 兜底时，清单里的段名从自定义名（如“开场”）静默变成 seg1/seg2。",
-    "root_cause": "_fallback_segments 只读 input.video/videos/start/duration，忽略 input.segment_names。",
-    "fix": "兜底读取 segment_names；长度与展开段数不符才退回 segN。",
-    "tags": [
-      "oss_ingest",
-      "manifest",
-      "fallback",
-      "segment-names",
-      "review"
-    ],
-    "verified": {
-      "date": "2026-11-17",
-      "how": "selftest_manifest 的 JSONC 兜底用例加 segment_names",
-      "result": "seg 字段保留“开场”；310 项全过"
-    }
-  },
-  {
-    "date": "2026-11-18",
-    "error_message": "P1 收尾的 SHA256 抽样命令报 TypeError: 'DictReader' object is not subscriptable，2 个整段样本全部漏选，只验了 2 个裁尾。",
-    "root_cause": "临时脚本把 csv.DictReader 当 list 直接下标 rows['kind']；DictReader 只能迭代。",
-    "fix": "改 list(csv.DictReader(...)) 后再筛选整段；重跑整段 SHA256（/tmp/p1-sha256-full.log）。",
-    "tags": [
-      "oss",
-      "p1",
-      "sha256",
-      "csv",
-      "ad-hoc-script"
-    ],
-    "verified": {
-      "date": "2026-11-18",
-      "how": "重跑整段 SHA256 双向比对",
-      "result": "seg1/seg3 均 MATCH，各约 259s"
-    }
-  },
-  {
-    "date": "2026-11-18",
-    "error_message": "P1 收尾复核执行 p1_upload.py --verify-only，把 p1-upload-report.json 覆盖成 27 条 present，29 条逐条上传耗时/速度证据丢失。",
-    "root_cause": "--verify-only 与正式上传共用同一个默认 --report 路径（p1-upload-report.json），核对结果直接覆盖上传报告。",
-    "fix": "--report 默认改为 None：verify-only 未显式指定时写 p1-verify-report.json，正式上传仍写 p1-upload-report.json；上传报告按 29 行 verify 快照 + /tmp/p1-upload.log 逐条重建（started_at 无法恢复记 null，标 reconstructed）。",
-    "tags": [
-      "oss",
-      "p1",
-      "uploader",
-      "report",
-      "data-loss"
-    ],
-    "verified": {
-      "date": "2026-11-18",
-      "how": "重跑 --verify-only 后 md5sum -c 上传报告未变；两份报告并存（29 条上传 / 27 条核对）",
-      "result": "上传报告 md5 OK，verify 写独立文件"
-    }
-  },
-  {
-    "date": "2026-11-18",
-    "error_message": "P2 结果同步首批 3 个文件失败：os.replace(.part → 正式名) 报 Errno 2 No such file or directory；goofys 日志为 S3 NoSuchKey / RenameOp ENOENT。失败集中在 all_users_正面_3张以上/+1八重樱-3/。",
-    "root_cause": "goofys 的 rename 实现对目标路径含 '+' 的目录会 404（源 .part key 找不到）；直接写正式名正常。",
-    "fix": "scripts/oss_sync.py 结果文件改为直接写正式名（结果文件小、失败可重跑），不再依赖 rename；上传前清理旧 .part；selftest_oss_sync.py 增加含 '+' 目录用例（30 项）。",
-    "tags": [
-      "oss",
-      "p2",
-      "sync",
-      "goofys",
-      "rename",
-      "plus-sign"
-    ],
-    "verified": {
-      "date": "2026-11-18",
-      "how": "真实任务 10-04 视频号 664 文件同步后续传 442 个 0 失败；--verify-only 664/664、--sha256 0 不一致；重跑 0 上传 / 664 跳过",
-      "result": "同步与复验全绿"
-    }
-  },
-  {
-    "date": "2026-11-19",
-    "error_message": "SSH/本地队列回传时，output.dir 为绝对路径（外置盘 /run/media/.../out/<场次>/<平台>）的任务落到 out/<任务名>/<平台>/，与事件树 out/<场次>/<平台>/ 不一致；P2 回填需 LEGACY_DAYS 硬编码映射，且抖音/快手任务名目录未被覆盖。",
-    "root_cause": "batch_remote.py / batch_local.py 的 local_target() 只对相对 out/... 走事件树；绝对路径分支退化为「任务名/末级目录」，没有利用路径里的 /out/ 后缀。",
-    "fix": "两个脚本的 local_target() 增加 after_out()：绝对路径（以及无 output.dir 时的远程产物路径）取最后一个 /out/ 之后的部分，落到 <local_out_root>/<场次>/<平台>。已把 6 个任务名目录（09-30 抖音/视频号、10-01 视频号、10-03 抖音/视频号、10-06 视频号）移入 out/2026-0930-1006全球车的中国路/<天>/<平台>，并同步 state 的 local_out。",
-    "tags": [
-      "batch_remote",
-      "batch_local",
-      "local_target",
-      "output-dir",
-      "event-tree",
-      "path-layout"
-    ],
-    "verified": {
-      "date": "2026-11-19",
-      "how": "verify_remote.py 重新解析 3 个远程队列并逐文件比大小；本地 state 的 out_dir vs local_out 同样比对",
-      "result": "SSH 9 任务（除未跑的 10-01 快手）与本地批次 8 任务全部 0 缺 0 异"
-    }
-  },
-  {
-    "date": "2026-11-19",
-    "error_message": "P1 裁尾副本（42.08GB / 38 对象）和 P2 回填结果（85.08GB / 406,616 对象）被写到桶根前缀 奇瑞汽车/直播看管/…；项目实际 OSS 根是 web/1/奇瑞汽车/直播看管/，导致 22 份配置的 OSS 路径、P3/P4 默认落点全部读不到正确位置。",
-    "root_cause": "历史做法是在 ~/oss-bucket 上 bind-mount 桶内 web/1 子树，脚本和文档按 ~/oss-bucket/奇瑞汽车/... 写；后来 goofys 直接挂到 ~/oss-bucket（桶根），路径语义变成桶根，P1/P2 期间无人发现，写到了同名的错误前缀。",
-    "fix": "新增 scripts/oss_relocate_prefix.py：服务端 CopyObject（实测 3GB 秒级；本桶 upload_part_copy 会 60s 超时，不要用）把两个前缀复制到 web/1 下，源保留待复核；21 份配置 27 个 _live 路径改指 web/1；p2_backfill/oss_download/build_oss_inventory/p4_cleanup/oss_ingest 默认根全部改成 web/1；P2 state 的 148 个 dst 同步改指新根（备份 state.json.bak-20261119-prefix）。livepipe check 22/22 通过。",
-    "tags": [
-      "oss",
-      "goofs",
-      "path-prefix",
-      "web/1",
-      "p1",
-      "p2",
-      "relocate",
-      "copy-object",
-      "multipart-copy"
-    ],
-    "verified": {
-      "date": "2026-11-19",
-      "how": "oss_relocate_prefix.py --verify-only：直播录屏 38/38 对象、42,081,575,164 B、0 缺失；结果前缀复制完成后同法核对；livepipe check 22 份配置 rc=0。"
-    }
-  },
-  {
-    "date": "2026-11-19",
-    "error_message": "oss_download.py baidu 模式让 bypy 直接把 1.28GB 的录屏下载到 goofys 挂载点，第二块起 HTTP 206 反复重试（Maximum retries reached），最终只在正式名下留下 20,971,520 B（正好一个 bypy 分块）的截断 mp4，ffprobe 报 moov atom not found。",
-    "root_cause": "bypy 1.8.9 的下载器按 dl_chunk_size=20MB 分块，每块单独开文件：offset>0 时用 'r+b' + seek 写。goofys 对这种「重新 open + 随机偏移写」的大文件不可靠，第一块写完后后续 Range 请求全部失败。P3 文档早先只验证过 bypy → 本地暂存 → cp 到 OSS，没验证过 bypy 直写挂载点。",
-    "fix": "scripts/oss_download.py 的 baidu 模式去掉本地暂存：bypy 只用来授权与列目录（_walk_proceed_remote_dir），文件内容用 PCS 下载接口（const.DPcsUrl+'file'，带 access_token）发一个 Range: bytes=offset-(size-1) 请求，requests stream=True 顺序写 <final>.part（一次 open、顺序 write，与 cp 相同的写模式），成功后 finalize_part 校验字节/时长、改名并写 manifest；失败保留 .part，--resume 从 .part 字节数续传。离线自检 scripts/selftest_oss_download.py 扩到 30 项（直写/非视频/中途断流留 .part/resume/dry-run）。",
-    "tags": [
-      "oss",
-      "goofs",
-      "bypy",
-      "baidu",
-      "streaming",
-      "range",
-      "part",
-      "resume",
-      "p3"
-    ],
-    "verified": {
-      "date": "2026-11-19",
-      "how": "真实直写 14.24GB：/直播录屏/奇瑞探秘局 6 个原件 → OSS 奇瑞探秘局/{10.24,10.25}（10.25 两段 733s、10.24 四段 1573s），字节与本地 MyDisk 原件逐一相同（合计 14,235,937,800 B），manifest 时长 3462.14/2696.94/4496.31/1790.92/4592.85/2292.96s；3 个裁尾副本 cp → .part → ingest 成功（3,136,808,210 B）；10-24/10-25 配置 input.videos 改指 OSS 后 livepipe check 均 rc=0。离线自检 32/32。"
-    }
-  },
-  {
-    "date": "2026-11-19",
-    "error_message": "把 livepipe 的 output.dir 指到 OSS（goofs 挂载）后，parse 的断点续跑在 rows.jsonl 上直接崩：OSError [Errno 95] Operation not supported（open('a')）。",
-    "root_cause": "goofs 不支持 FUSE append 模式（'a'）。livepipe 正常抽行用 'w' + 每帧 flush 是支持的（实测 60 次 flush/3.9MB 共 0.39s，且 flush 后外部 stat 能看到新大小），只有续跑分支的 open('a') 不支持。",
-    "fix": "livepipe/parsing/cli/run.py：续跑时先尝试 open('a')；OSError 则改 open('w')，把 load_rows 读回的已有行重写一遍再继续写新行。这样 rows.jsonl 可以直接落 OSS，续跑语义不变。实测 20s 切片（输出到 OSS 探针目录）：panels.json / rows.jsonl / frames/*.jpg / comments.jsonl / summary.json 全部写成功，11 条评论、rc=0；探针目录已删除。",
-    "tags": [
-      "oss",
-      "goofs",
-      "fuse",
-      "append",
-      "eopnotsupp",
-      "rows.jsonl",
-      "resume",
-      "output",
-      "livepipe"
-    ],
-    "verified": {
-      "date": "2026-11-19",
-      "how": "20s 切片直写 OSS 全链 rc=0；goofs open('a') 复现 ENOTSUP；output/collect 配置切到 直播产生结果 后 livepipe check 2/2 rc=0。"
-    }
-  },
-  {
-    "date": "2026-11-19",
-    "error_message": "goofs 挂载突然掉线：/home/puyu/oss-bucket 下所有路径（直播录屏/奇瑞探秘局、素材/out/wechat_emoji）返回 ENOTCONN（Transport endpoint is not connected）；此时 livepipe check 会读不到视频/表情表。",
-    "root_cause": "goofs 进程已退出（mount 表里仍留着 fuse 条目，属于失效挂载）。历史上 goofs 以 -f 跑在终端会话里，未用 systemd 托管，终端断开/异常就会掉。另外 nautilus（PID 183305）打开了挂载点内的文件，普通 fusermount3 -u 报 Device or resource busy。",
-    "fix": "先 fusermount3 -uz /home/puyu/oss-bucket 懒卸载（绕过 nautilus 的占用），再 nohup setsid /home/puyu/goofys -f -o allow_other --endpoint http://oss-cn-beijing.aliyuncs.com --subdomain static-cantotimes-com /home/puyu/oss-bucket 重挂（日志 /tmp/goofys_remount.log）。1s 后 stat 可用；wechat-emoji.json 100,815 B 与本地一致，表情表 109 模板加载正常，两份探秘局配置 check 2/2 rc=0。",
-    "tags": [
-      "goofs",
-      "fuse",
-      "enotconn",
-      "remount",
-      "nautilus",
-      "systemd",
-      "ops"
-    ],
-    "verified": {
-      "date": "2026-11-19",
-      "how": "重挂后 stat 素材/录屏目录、load_emoji_gallery（109 模板）、livepipe check 10-24/10-25 均 rc=0。"
-    }
+ {
+  "date": "2026-10-31",
+  "error_message": "out/风云T7_20260826_11_02/seg7/frames：标注图上的「分隔冒号」青框大量标错 —— 抖音手机版（douyin_app）实测约 75% 的行，框整体右偏 10~25px、圈在正文首字上（用户报「冒号识别错误，且是大量错误」）。",
+  "root_cause": "两条叠加：① colon_box_by_pixels 的「孤立」判据要求冒号左右 3px 内没有其它文字块，而抖音打码昵称 `恬***` 的半角星号右沿正好离冒号 3px ⇒ 整类真冒号被判成噪声，pixel 返回 None；② 退回 colon_box_in_row 按**字数等分**插值，块内 `***` 是半角（8px）、汉字是全角（17px），把冒号系统性往右推（实测中位 +21px）。",
+  "fix": "livepipe/parsing/ocr/colon.py：① 插值改按字符宽度加权（全角 1 / 半角 0.55，_char_weight），中位误差 21px→8px；② colon_box_by_pixels 新增 hint 参数，给了插值位置就先在 ±40px 内挑最近的点对（贴着字的真冒号也认），没给 hint 时保持旧的「只认孤立点对」行为；③ 被字贴着的点对仍记为 loose，等距时优先孤立的。video_rows.py 把插值当 hint 传下去。render.py 新增 refresh_colon_box：重画时用当帧像素重算已有冒号框（只修不新增），--rows 复算旧产物也能修对，且画的和 comments.jsonl 落盘的一致。回归断言见 selftest/roi_colon.py（132 项通过）。",
+  "tags": [
+   "colon",
+   "ocr",
+   "annotation",
+   "douyin_app",
+   "frames",
+   "colon_box"
+  ],
+  "verified": {
+   "date": "2026-10-31",
+   "how": "用修好的代码以 --rows 复算 seg7 并重画：python3 livepipe/parse_live_comments.py --rows out/风云T7_20260826_11_02/seg7/rows.jsonl --panels-file out/风云T7_20260826_11_02/seg7/panels.resolved.json --badge-reread --video <17：20-18：19.mp4> --out out/风云T7_20260826_11_02/seg7（OCR 环境：/home/puyu/anaconda3/envs/vlx/bin/python）。",
+   "result": "4216 张标注图重画；5598 条唯一评论与旧产物逐条一致（除 colon_box 外无任何字段差异），等级标读数仍是 4160 条。4633 个冒号框里 4461 个左移，中位 -17px；抽样 6 张标注图逐张核对，青框都压在「昵称|正文」的分隔冒号上。"
   }
+ },
+ {
+  "date": "2026-10-31",
+  "error_message": "out/8pro_20260810_01/seg2/frames/00025.0_roi.jpg：柠檬*、苗苗* 两行的分隔冒号青框偏右且过高（用户报「冒号识别有问题」）。整段 146 个冒号框全是按字数插值的全高框，像素法一个都没成功。",
+  "root_cause": "两层：① 这批产物是 2026-10-29 的，早于今天的冒号修复；视频号手机端的冒号是灰色（V≈130~145），旧亮度下限 150 把点对整对滤掉 ⇒ 全部退回字数插值（框高=行高 25~29px、宽 23~25px、偏右 8~17px）。② 用新代码重画后仍有 6 行落到插值：灰点只有 2×2，抗锯齿缺一个角时面积=3，而面积闸写的是 <4。",
+  "fix": "用当前代码对 seg2 复算重画（--rows + --panels-file，vlx）：livepipe/parsing/ocr/colon.py 面积闸 4→3（点对几何仍要求同列 ±2px、同宽高、竖向间隙 3~14px），selftest/roi_colon.py 增加「2×2 缺角灰点」断言（133 项通过）。结果：146 个框里 142 个变成像素框（高 12~13px）；柠檬*/苗苗* 由 [115,1047,138,1074] → [105,1057,113,1069]，紧贴冒号。剩 4 个是滚动中近不可见的灰点（V≈110、面积 1~2），保留插值。149 条唯一评论除 colon_box 外零字段差异。",
+  "tags": [
+   "colon",
+   "ocr",
+   "wechat_app",
+   "annotation",
+   "area_threshold",
+   "8pro",
+   "seg2",
+   "frames"
+  ]
+ },
+ {
+  "date": "2026-10-31",
+  "error_message": "用户改了 08-09CTCC.json 里 panels.manual 的 rect（seg1 [0,900,720,1220]、seg2 [100,900,720,1220]），重跑 python livepipe/draw_boxes.py --config ./08-09CTCC.json，panels/*.jpg 里的框没变，仍是旧 rect [0,850,720,1320]。",
+  "root_cause": "不是 bug：--config 模式的面板框来源是磁盘上的面板文件，不是配置里的 panels.manual。draw_boxes._panel_source 的优先级是 <out>/<段名>/panels.json → seg.panels_file（= <output.dir>/<段名>/panels.json）→ <段目录>/panels.resolved.json → panels.manual；而三个 segN/panels.json 已存在且是旧值。pipeline._step_panels 在 mode=manual 下又因 panels.overwrite=false 拒绝覆盖已存在文件，所以配置改动既不进面板文件也不进图。",
+  "fix": "让配置成为唯一来源：把三个 segN/panels.json 备份到 <output.dir>/_panels_backup_pre_manual/ 后删除，再跑 /home/puyu/anaconda3/envs/vlx/bin/python -m livepipe run 08-09CTCC.json --only panels（mode=manual 把配置 rect 落盘），最后重跑 draw_boxes --config。验证：新 panels.json 的 rect 与配置逐项一致；重画的图上红框实测 seg1 y=900/1220、seg2 x1=100、seg3 y=850/1320，均与配置吻合。",
+  "tags": [
+   "draw_boxes",
+   "config",
+   "panels",
+   "manual",
+   "overwrite",
+   "ctcc",
+   "workflow"
+  ]
+ },
+ {
+  "date": "2026-10-31",
+  "error_message": "按上一轮建议删掉 segN/panels.json 并用 --only panels 从配置重建后，用户又改了配置（seg2 rect → [0,880,740,1220]）直接跑 python livepipe/draw_boxes.py --config ./08-09CTCC.json，图里的框仍是旧的 —— 用户报「还是没有动态更新」。",
+  "root_cause": "流程要经两次手动同步：draw_boxes --config 只有 panels.manual 兜底，实际优先画磁盘面板文件；pipeline._step_panels 在 mode=manual 且 panels.overwrite=false 时也不刷新已存在的文件。于是「配置是唯一来源」并没有落到代码里，改配置后不删文件/重跑面板步就不生效。",
+  "fix": "让 manual 模式真正以配置为准：① draw_boxes.run_config 在 panels.mode=manual 且 panels.manual 非空时直接画配置 rect（来源标 panels.manual（配置）），面板文件落后时打警告；其他 mode 仍按面板文件优先级。② pipeline._step_panels 在 manual 下用新增的 config.manifest_drift 比对配置与面板文件，不一致就按配置重写（overwrite=true 无条件重写；locate 行为不变）。③ manifest_drift 只比配置里写了的键，文件里多出的覆盖键不算差异。④ 更新 CONFIG.md 与 4 个配置里 overwrite 注释、write_manifest 的 _note 文案。验证：seg2 配置 [0,880,740,1220] 直接 draw，实测红框 y=880/1220、x1=0（旧值 100 消失），无同步步骤；--only panels 只重写 seg2、seg1/seg3 报一致；reuse 模式仍读面板文件；内置自检 37+133+12+17+44+13 项与示例全过。",
+  "tags": [
+   "draw_boxes",
+   "config",
+   "panels",
+   "manual",
+   "single-source",
+   "pipeline",
+   "manifest_drift",
+   "ctcc"
+  ]
+ },
+ {
+  "date": "2026-11-01",
+  "error_message": "为「10-2026-08-07风云A9L年型车上市直播维护/抖音」新建配置后做 60s 试跑：58 条唯一评论里 34 条 username 为空（53~59%），正文里带着昵称（`简***坐等后面的干货`）—— 用户名被 OCR 吞进正文。",
+  "root_cause": "本素材的评论气泡是**浅灰**（直播画面亮、气泡半透明，实测背景 V≈146~189）。冒号像素检测的默认假设是暗底白字：`colon_box_by_pixels` 在背景中位 V>110 时直接返回 None，且要求点比背景亮 60；而冒号是两个 2px 的彩色小点（上点 V≈205、下点≈165）。于是像素法整类失效，只剩 RapidOCR 认冒号 —— 本素材 24~26% 的行 OCR 不输出冒号（风云T7 同类行 0~6%）。另外用户名/正文切分只看**文本里的冒号**（classify_line 的 _COLON_RE），光有 colon_box 只画准了标注框，救不回用户名。",
+  "fix": "① colon_box_by_pixels 的掩码阈值改成可选参数 v_min/v_delta（默认 100/60，与旧行为逐字节相同），video_rows 从面板读 colon_bg_max_v / colon_v_min / colon_v_delta；② 新增 insert_colon_by_pixels：像素找到冒号而文本没有时，把「：」补回文本（优先用打码昵称的星号串右沿，否则按字宽插值），由面板键 colon_text_fix 显式开启；③ normalize_panels 的档案拷贝列表加入这四个键；④ 新配置 风云A9L.json 用 colon_bg_max_v=255 / colon_v_delta=30 / colon_text_fix=true；⑤ CONFIG.md 补 colon_* 小节。验证：60s 切片（两段）用户名未识别 24/45+34/58 → 10/34+19/41；selftest 137→138 项全过（新增浅灰底、星号右沿、已有冒号不重复插入 4 条断言）；不写这些键的平台输出不变。",
+  "tags": [
+   "config",
+   "douyin_app",
+   "a9l",
+   "colon",
+   "light_background",
+   "colon_text_fix",
+   "username",
+   "ocr"
+  ]
+ },
+ {
+  "date": "2026-11-01",
+  "error_message": "为「10-2026-08-07风云A9L年型车上市直播维护/视频号」三个账号写配置时，60s 试跑的用户名里出现 `粉丝晚叙z` / `+6粉丝若云` 这类带着药丸文案的账号名（交付名单会错）。",
+  "root_cause": "这批视频号账号的行首是「✦N 等级药丸 + 粉丝药丸」两枚：OCR 把粉丝药丸并进正文时，文字块左沿落在 85~90（CTCC 那套是 33~37），旧的 fan_badge_x_max=37 拦不住；还有一批行是等级药丸也一起并进来，文本变成 `+6粉丝若云：…`，`_FAN_BADGE_RE`（^粉丝）根本不匹配。",
+  "fix": "① 平台档案新增 opt-in 键 `fan_badge_with_level`（normalize_panels 拷贝 + overrides._fan_badge_level_panels + comments_from_rows/parse_live_rows 透传），开启时用 `_FAN_BADGE_LEVEL_RE`，允许「可选等级前缀 + 粉丝」；默认关 ⇒ 既有语料逐字节不变（8PRO 的 260 行 `+N粉丝…` 保持原样）。② 三个配置 fan_badge_x_max=100（覆盖 33~37 与 85~90 两簇）、fan_badge_with_level=true。验证：QQ 60s 重解析（--only parse，9s、零 OCR）后含「粉丝」的用户名 0 个；风云新能原 60s 全跑通（16+61 条，多行合并 2 条）；自检 140 项全过（新增 2 条断言）。已知残留：顶部 UI 通知可能与最上面一行粘连成用户名（`非主驾开播请注意驾驶安全1粉丝和和睦睦`）。",
+  "tags": [
+   "config",
+   "wechat_app",
+   "a9l",
+   "fan_badge",
+   "badge_alias",
+   "username",
+   "video_account"
+  ]
+ },
+ {
+  "date": "2026-11-01",
+  "error_message": "视频号三账号全量跑完、审计交付树：出现两类假账号 —— ① `非主驾开播请注意驾驶安全xxx`（顶部 UI 通知与列表第一行评论被 OCR 并成一块）；② `+.13粉丝灿烂` / `+6粉丝若云`（等级药丸 + 粉丝药丸与正文一起并进文本块，旧的 `^粉丝` 判据和几何闸 37 都拦不住）。",
+  "root_cause": "都是**文本块层面的粘连**：通知/药丸与昵称被 OCR 合成一个块，用户名切分前没有机会剥掉。旧 `fan_badge_x_max=37` 是按 CTCC 版式量的（药丸块 x1 33~37），这批视频号账号是「✦N 在左、粉丝在右」，并块 x1 落在 85~90；且文本以 `+N` / `+.13` / `18+6` 等前缀开头，`_FAN_BADGE_RE`（^粉丝）不匹配。通知粘连则根本没有剥离机制（overlay_cards 只丢无冒号行）。",
+  "fix": "opt-in 平台键两个：`fan_badge_with_level`（`_FAN_BADGE_LEVEL_RE`，允许 0~3 个等级 token 前缀，含 '+.13' / '18+6' 变体；默认关）与 `notice_prefix_strip`（平台档案给正则，`_strip_notice_prefix` 剥行首 12 字符内的通知，要求剥完仍有分隔冒号；默认关）。透传链：normalize_panels → overrides._fan_badge_level_panels/_notice_prefix_panels → comments_from_rows → parse_live_rows。三份配置 fan_badge_x_max=100 + 两个键开启，通知正则用 `开播请注意驾驶安[全金]`（安全→安金 的 OCR 变体）。顺带修了一个顺序 bug：`_strip_fan_badge` 原来重新读 `row['text']`，会覆盖刚剥完通知的文本，改成接受清洗后的 text。验证：QQ seg1 复算（--rows 零 OCR）通知粘连 46→8、含粉丝用户名 15→8；自检 144 项全过（新增 4 条断言）。剩余 8 条是 OCR 把上一行正文尾 + 下一行昵称并成**单块**的融合行，几何拆分无解，属已知残留。",
+  "tags": [
+   "wechat_app",
+   "a9l",
+   "fan_badge",
+   "notice_prefix",
+   "username",
+   "ocr",
+   "video_account"
+  ]
+ },
+ {
+  "date": "2026-11-01",
+  "error_message": "用户报 out/.../抖音/seg1/frames/00191.2_roi.jpg 里冒号没识别到：`12 小***：家用代步适合吗`、`17 石***：预售价格区间是多少` 等行的分隔冒号没有青色小框，且用户名缺失。",
+  "root_cause": "该帧 OCR 把「✦N 等级药丸 + 昵称」并成一个**不含冒号**的块（如 `121***`，块左沿 x1=35），按徽章列丢掉了；正文块从冒号右边才开始（x1=188），冒号落在 163~173 的两块之间。而像素找冒号的搜索框只把右沿放宽 48px、左沿从正文块起（`probe=[lbox[0], ...]`），冒号在框外 ⇒ colon_box=None。另外用户把 rect x1 从 0 改成了 15，但 x_text 仍是 96（裁剪内坐标应减 15 ⇒ 81），让更多「无冒号的昵称块」落进徽章列。",
+  "fix": "① colon.py 新增 `_COLON_PROBE_LEFT=48`；② video_rows 抽行时，若药丸块 badge_text 带掩码昵称（`*`）且文本无冒号，搜索框向左扩 48px、用正文左沿当 hint 找点对（`insert_colon_by_pixels` 此时只画框不插字，避免把正文首字切成用户名）；③ render.refresh_colon_box 增加「补框」路径（只在平台档案显式写了 colon_* 的面板生效）：同样证据下给旧产物补冒号框，并经 draw_frames/_draw 把面板的 colon_bg_max_v/colon_v_min/colon_v_delta 传进去（浅灰底默认阈值会直接放弃）；④ 配置 x_text 96→81（rect x1=15 的裁剪内坐标）。验证：抖音 seg1 284 条「无名+掩码药丸」里 258 条补到冒号框、seg2 242 里 203 条；用户报的 00191.2_roi.jpg 重画后这些行的冒号都有青色小框；自检 147 项全过（新增 3 条：补框、无掩码不补、没开 colon_* 不补）。残留：昵称并进药丸块的行用户名仍空（等级数字与打码昵称的切分有歧义，不猜）；未来重抽行（rows 移走/关 resume）会按 x_text=81 保留独立的无冒号昵称块。",
+  "tags": [
+   "colon",
+   "annotation",
+   "frames",
+   "douyin_app",
+   "a9l",
+   "colon_probe_left",
+   "refresh_colon_box",
+   "x_text"
+  ]
+ },
+ {
+  "date": "2026-11-01",
+  "error_message": "用户报 out/10-2026-08-07…/视频号/风云新能原/seg1/frames/00057.0_roi.jpg：第 2 条把两条评论识别成一条 —— `恋恋：关注很久了，今天特地过来看看` 与 `和和睦睦：等这款车好久了，今天` 被拼成单行，下游当一条评论。",
+  "root_cause": "平滑滚动帧的逐帧相位估偏了半个行距 ⇒ group_rows 把「恋恋」与「和睦睦」两行吸进同一个槽位（box 高 73px ≈1.45 行距）。split_fused_rows 本应拆回两行，但下簇要去的槽 k+1 坐着下一条的折行续行 `来蹲守`（y 差 0.64 个行距）；旧闸「yc 差 > 0.4 行距 ⇒ 整槽不拆」把续行当成了另一条评论 ⇒ 放弃拆分，两条评论粘成 `恋恋：…粉丝和和睦睦：…`。",
+  "fix": "parsing/ocr/fused.py 新增 _is_wrap_occupant：目标槽被占、y 差落在折行间距闸（wrap_min_gap_ratio~wrap_gap_ratio 个行距）、块无冒号、最左块形状过 _is_wrapped_shape ⇒ 判定为下簇这一行的续行，顺延到小数槽 k+i+0.5 后照拆；其余情形维持旧「不拆」。selftest/roi_grouping.py 加 2 条断言（续行顺延拆开 / 带冒号不拆）。验证：从 0 起复跑 seg1 前 60s（--only panels,parse，/tmp/a9l_fusedcheck3），旧 rows 该窗口 6 条高块（含 3 条 恋恋+和睦睦 融合行）全部消失，t=57.0 变成 socket 2=恋恋、3=和睦睦、3.5=来蹲守；重画 00057.0_roi.jpg 两条评论各自成框（7 条评论）；自检 149 项全过。注意 existing rows.jsonl 是修复前产物，交付需重抽行（移走 rows.jsonl 再跑 parse）。 生产落地：风云新能原 seg1 已移走 rows.jsonl 重抽（当前合并代码，含同仓冒号像素法修复；_logs/fusedfix2_parse_*.log），再跑 filter,qualify,export,collect（fusedfix2_deliver_*.log）：交付 109 账号/1339 图（修复前 110/1349；减少的是并块噪声名「是靠组装+1扬帆起航」）。seg1 高块 318→231、两昵称融合 91→54、恋恋+和睦睦 3→0；空用户名率仍 34.9%。备份在 视频号/风云新能原/_backup_pre_fusedfix/ 与 _backup_fusedfix_only/。seg2/奇瑞QQ/奇瑞汽车 尚未重抽。",
+  "tags": [
+   "fused_rows",
+   "socket",
+   "wrap_continuation",
+   "split_fused_rows",
+   "wechat_app",
+   "a9l",
+   "视频号"
+  ],
+  "verified": true
+ },
+ {
+  "date": "2026-11-01",
+  "error_message": "用户反馈抖音产出「用户名仍然是空」：seg1 918 条唯一评论里 420 条 username=None（seg2 426/1274）。",
+  "root_cause": "OCR 把「等级药丸 + 掩码昵称」并成一个块（`12小***` / `6许***`），按徽章列丢掉，正文块只剩内容、没有冒号 ⇒ classify_line 切不出用户名；徽章块里的昵称本来还在 badge_text 里，但没有任何一步把它拼回文本。另有部分情形是同一行在不同帧被读成带名字/不带名字两种，滚动对齐把它们分到不同 rid，去重时 txt 键含用户名 ⇒ 空名那条不会和干净读法合并。",
+  "fix": "新增 opt-in 平台键 `badge_name_recover`（normalize_panels → overrides._badge_name_recover_panels → comments_from_rows → parse_live_rows）：行无冒号且 badge_box 存在时，用 `_RECOVER_BADGE_NAME_RE` 从 badge_text 里取**形状明确**的掩码昵称（可选 1~2 位等级 + 无数字昵称 + ≥2 星，允许尾部 `.`/`·`/`：` 残迹），拼成 `昵称：正文`。**歧义形状不猜**（`121***` 可能是 12+1*** 或 1+21***）。抖音配置开启。验证（rows 复算，零 OCR）：seg1 918→809 条、空名 420→223（46%→28%）；seg2 1274→1180、426→262（33%→22%）；t≈191.2 的 `接缝和用料上，都能看` 恢复成 `许***`，歧义的 `121***` 仍留空；自检 154 项全过（新增 5 条断言）。不写该键的平台（视频号/既有语料）逐字节不变。",
+  "tags": [
+   "username",
+   "badge_text",
+   "douyin_app",
+   "a9l",
+   "badge_name_recover",
+   "dedup",
+   "annotation"
+  ]
+ },
+ {
+  "date": "2026-11-01",
+  "error_message": "视频号（wechat_app）A9L 素材 seg1 t=106.4 标注图：第 4/5/6 行（`6**：…` / `苗苗*：…` / `铠子*：…`）没有冒号青框，用户名也丢了（`苗苗*同价位很能打` 变成匿名评论）。用户报「4,5,6没识别到冒，遇到*容易有问题」。",
+  "root_cause": "① 评论气泡半透明浮在直播画面上，背景亮度中位数实测 V≈115~165，而 colon_box_by_pixels 默认 bg_max_v=110 直接短路返回 None ⇒ 这三个视频号配置的像素冒号检测一次都没跑过，冒号框只能靠 OCR 文本插值；② RapidOCR 对打码昵称 `苗苗*` / `6**` 后的 2px 冒号经常整块不读，文本里没有「：」⇒ 插值无从下手、classify_line 切不出用户名；③ 昵称块整块被 OCR 丢掉时（`6**：` 未检出，正文块左沿 106 vs 正常 42~46）冒号落在正文框左侧，搜索框根本不覆盖。",
+  "fix": "① 三个视频号配置（风云A9L_奇瑞QQ/奇瑞汽车/风云新能原.json）加 colon_bg_max_v=255、colon_v_delta=30；② colon.py 新增 _MASKED_TAIL_LOOSE_RE（单星号）与 insert_colon_by_pixels(masked_only=)：视频号昵称后紧跟的标点常被 OCR 一起吃掉，按字宽等分补会偏一格（`梁，：内饰…`→`梁内饰：…`、`平安：边吃饭边看`→`平安边：…`），masked_only 只认星号右沿；③ video_rows.py / render.refresh_colon_box：文本无冒号、无任何徽章文本、正文块距 x_text ≥40px（_COLON_DROPPED_NICK_GAP）⇒ 左探补冒号框（只补框不补字）；④ 文本无冒号且无左探证据时关掉右探 48px（否则背景点对被当成冒号）；⑤ config/panels.py 允许键 colon_text_fix_masked_only。默认值不变，既有语料逐字节相同。",
+  "tags": [
+   "colon",
+   "ocr",
+   "annotation",
+   "wechat_app",
+   "masked_nickname",
+   "colon_box",
+   "视频号"
+  ],
+  "verified": {
+   "date": "2026-11-01",
+   "how": "0–115s 窗口重跑（/tmp/a9l_colonfix4）：3 处补字全部正确（苗苗*/铠子*/6**），此前的 4 处错误切分（梁内饰/平安边/梁，后/“梁，。）全部消失；新增 25 个冒号框，只有 1 个落在文字框外——正是 6** 那行的左探目标；t=106.4 标注图第 4/5/6 行都画出青框。自检 159 项全过（含新增 5 项）。抖音配置 20s 冒烟 rc=0。",
+   "result": "通过"
+  }
+ },
+ {
+  "date": "2026-11-01",
+  "error_message": "抖音 A9L seg1 t=80.1 标注图第 2/3/4 行（`冰***` / `哭***` / `顺***`）没有冒号青框，用户报「特别是冒号」。",
+  "root_cause": "这三行是「◆N 等级药丸 + 打码昵称 + 冒号」被 OCR 并进徽章块（badge_text=`4冰***` 等），正文块从冒号右边开始（x1≈188，正常行 100~105），rows.jsonl 的 colon_box=None。render.refresh_colon_box 有一条守卫「已经有用户名 ⇒ 不补框」，而 badge_name_recover 会先把徽章块里的掩码昵称拼成用户名 ⇒ 用户名有值、冒号框被挡掉。抽行那趟（video_rows 的 nick_in_badge 左探）在当前代码下能找回冒号（同帧实测 [163,1168,173,1180]），用户看的是旧 rows 零 OCR 复算重画的图。",
+  "fix": "livepipe/parsing/render.py refresh_colon_box：守卫改成「已有用户名且**不是**掩码徽章才不补」；badge_text 含 `*` 的行照旧左探补框。selftest/roi_colon.py +2 项。随后用 `parse_live_comments.py --rows <rows> --panels-file <resolved> --video <mp4> --out <段目录>` 就地重画抖音两段（零 OCR）。",
+  "tags": [
+   "colon",
+   "annotation",
+   "douyin_app",
+   "badge_name_recover",
+   "refresh_colon_box",
+   "colon_box"
+  ],
+  "verified": {
+   "date": "2026-11-01",
+   "how": "重画后 seg1 809 条中 703 条有冒号框（87%）、seg2 1180 条中 1031 条（87%）；00080.1 第 2/3/4 行均出现青框；自检 161 项全过。",
+   "result": "通过"
+  }
+ },
+ {
+  "date": "2026-11-02",
+  "error_message": "抖音 A9L seg1 全量抽行/标注图/导出都停在 t≈955s（rows 3112 行 / 27%）；续跑同一命令也不往前走。",
+  "root_cause": "素材文件本身在帧 42912（t≈957s）起有损坏的 h264 段（ffmpeg 报 Invalid NAL unit size / missing picture），顺序解码 cap.read() 到这里返回 False。所有顺序解码路径（adaptive 抽帧、draw_frames、export FrameReader）都把「读到坏帧」当成「视频结束」直接收工。另有两点叠加：① U 盘 /run/media/puyu/A1B7-2982 在 11-02 约 10:16 掉线一次；② 配置管线见 segN/rows.jsonl 存在就切「零 OCR 复算」（config/paths.py:100），input.resume 不生效，所以重跑同一条命令不会补 OCR。",
+  "fix": "新增 livepipe/parsing/ocr/decode.py（skip_bad / read_recovering）：读失败时按 1→4→16→64→256→1024→4096 帧递增跳过坏段再读；接入 ocr/sampling.py（adaptive/interval/backoff）、parsing/render.py（draw_frames）、tools/export_user_images/frames.py（FrameReader）。健康文件 no-op，真片尾仍正常结束。续跑用 /tmp/resume_seg1.py（build_parse_args 后 a.rows=None、a.resume=True）绕开复算分支。",
+  "tags": [
+   "decode",
+   "video",
+   "corrupt_h264",
+   "resume",
+   "douyin_app",
+   "export",
+   "frames"
+  ],
+  "verified": {
+   "date": "2026-11-02",
+   "how": "seg1 续跑穿过了 4 处坏段（帧 42912/43654/43699→43955/43977），rows 13892 行覆盖到 t=3510s/3522s；3707 条唯一评论。下游 filter/qualify/export/collect 全部 rc=0，交付树 160 账号 / 1475 图（manifest mismatch 0）。自检 161 项全过。",
+   "result": "通过"
+  }
+ },
+ {
+  "date": "2026-11-02",
+  "error_message": "用户报 out/11-2026-08-08抖音CTCC职业联赛（8.8）/抖音/seg1/frames/00160.1_roi.jpg：第 3 条应该是第 2 条的第二行；第 8 条第二行没有识别到；第 9 条带着商品卡的 `16人已预约`。并要求「在配置文件中可以配置每场直播的专用词，这些是不识别的」。",
+  "root_cause": "① 商品卡文字（`16人已预约`/`艾瑞泽8PRO`）被 OCR 接在评论行尾，且并块从评论 x 起头 ⇒ x_ignore_from 的几何闸挡不住（卡块在裁切内 x≈459，配置 460，差 1px）；② 抖音长表情评论折行后第二行是空文本行，被当成独立匿名评论；而 `彭奶奶：` 这类「昵称 + 表情」行因冒号后没字被 classify 判成续行，会把不同人的评论粘成一条；③ 表情扫描以行文字框中心、半行距为半径，折行第二行落在两行之间的空档里 ⇒ 扫不到（`囍财` 表情评论只记了 2 颗 [比心]）。",
+  "fix": "新增三个 opt-in 平台键并透传（normalize_panels → overrides → comments_from_rows → parse_live_rows）：`strip_phrases`（按**行尾**剥本场专用词，整行都是它时当作该行不存在且不打断续接链；正文中间的真提及不动）、`merge_emoji_continuation`（空文本表情行并进上一条；`昵称：` 与「正文列起头的短昵称+表情」改判为纯表情评论）、`emoji_gap_sweep`（抽行时在相邻两行的纵向空档补扫表情，只收中心落在空档内、与上下行不重叠的）。顺带修了 `_strip_suffix_phrases` 的 bug：没命中短语时也会 rstrip 冒号，导致 `彭奶奶：` 被削成 `彭奶奶` 判成续行。验证：seg1 快速复算 t=155.1 由一条 `彭奶奶 铿锵玫瑰 毒舌猫猫头` 变回 彭奶奶 独立评论 + 铿锵玫瑰 lines=3（表情续行并入）；seg1/2/3 评论里残留专用词 0/0/1（seg3 那条是正文中间的真提及）；自检 169 项全过。",
+  "tags": [
+   "strip_phrases",
+   "emoji_continuation",
+   "emoji_gap_sweep",
+   "douyin_app",
+   "ctcc8",
+   "annotation"
+  ],
+  "verified": {
+   "date": "2026-11-02",
+   "how": "① 正式三段 `--only panels,parse` 复算（rc=0）：重画的 00160.1_roi.jpg 里表情续行已并入第 2 条（铿锵玫瑰 lines=3）、第 9 条只剩 `孙正`；seg1/2/3 评论残留专用词 0/0/1。② 200s 切片重新抽行（带 `emoji_gap_sweep`，x 从面板左沿扫）：t=160.141 的 `囍财` 行表情从 2 颗变 4 颗，框 [[344,1213,407,1249],[49,1257,112,1292]]，第二行两颗（x=49~112，缩进在徽章列左边）已补上。③ 自检 169 项全过。",
+   "result": "通过（切片）；正式 seg1/2/3 的 rows 仍是修复前产物，要让标注图补上第二行表情需重抽行"
+  }
+ },
+ {
+  "date": "2026-11-02",
+  "error_message": "用户要求「代码得加入快手app平台」。快手交付树（56 账户 / 750 图）在 mock_scale 的 batch_run / batch_produce / expand_produce 上整批定位失败；路径自动判平台还会被活动目录名「抖音」抢成 douyin。",
+  "root_cause": "① 快手 App 的彩色交付框是 comments ROI 的**多行融合框**（常装 2~6 行），目标用户所在行不一定是第一行（750 张里 91 张不是）；旧冒号锚点对整框做列投影，相邻行的墨迹把名字/冒号/正文并成一段 ⇒ 候选为 0。② 评论底是叠在视频上的深色半透明层，`estimate_background` 的**精确众数**被白字抢走（白字 100 个同色 vs 暗底每种 ~90 个）⇒ 背景估成白色、墨迹占比 0.90，列段全糊。③ `PLATFORM_ALIASES` 没有快手，`detect_platform_from_path` 往上找到活动名里的「抖音」。",
+  "fix": "`core/platforms.py` 新增 `kuaishou_app` 档 + 三个 opt-in 字段：`needs_geom`（自动从交付树重建 manifest+comments 的 geom）、`geom_row_from_colon`（窗口纵向收到 colon_box 行，±min(12, 0.8×冒号高)，带外 badge/表情丢弃）、`bg_quantize=32`（量化众数）。`inkmask.py` 把这两个选项传进 `_geom_clean` / `estimate_background`；`batch_run` / `batch_produce` 自动重建 geom；`expand_produce` 的 plan job 存 `base_geom` 并在出片透传；`platform_probe` 同口径；补别名与 `expand_produce.快手.config.json`。默认 0/False ⇒ 其它平台逐字节不变。",
+  "tags": [
+   "kuaishou_app",
+   "platforms",
+   "geom",
+   "bg_quantize",
+   "fused_roi",
+   "mock_scale"
+  ],
+  "verified": {
+   "date": "2026-11-02",
+   "how": "750 张快手交付图：`find_erase_region(profile=kuaishou_app, geom=...)` 750/750 成功，冒号位置与上游 colon_box 750/750 对位。mock 线 make_spec 自动认 kuaishou_app、batch_produce 6/6 出片。扩展线在交付树副本上：plan 750 定位/658 可用、need 465/planned 435；sample 4/4、run --limit 2 14/14、原图 md5 0 变、tail_exact/tail_clean/gap_ok/box_ok/diff_in_box 全绿。platform_probe 8/8、判定「可以跑」。视频号 6 张冒烟走原档（无 geom/量化），报错原因与改动前同类。",
+   "result": "通过（小批 + 全量定位）；正式扩展写回尚未执行"
+  }
+ },
+ {
+  "date": "2026-11-03",
+  "error_message": "用户报 out/11-2026-08-08抖音CTCC职业联赛（8.8）/视频号/seg1/frames/00020.1_roi.jpg 第 1 条（红框 `? : 奇瑞汽车>`）应该不能识别；要求「配置里配置跳过词」。",
+  "root_cause": "这一行是**公众号浮层卡**：OCR 只读到 `奇瑞汽车>`（`公众号` 标签被吃掉），没有冒号，旧 parser 把它当匿名评论收进来；主题卡第二行 `CTCC中国汽车场地职业联赛` 同理。内置 `overlay_cards` 只锚 `^公众号`，对只剩品牌名的读法无效；跨帧「列表滚了它没动」判据在 t=0 附近帧对不足。",
+  "fix": "新增 opt-in 平台键 `skip_phrases`：整行（忽略空白）等于配置里任一词才丢这一行；不按后缀剥，所以正文提到品牌名的真评论不受影响。实现 `paragraphs._is_skip_line` + `parse_live_rows(skip_phrases=)`，经 `overrides._skip_phrases_panels` → `comments/input.py` → `comments/build.py` 透传；`config/panels.py` 合法键 + `CONFIG.md`。`08-08CTCC_视频号.json` 的 `wechat_app` 收 `奇瑞汽车>` / `奇瑞汽车` / `公众号奇瑞汽车>` / `CTCC中国汽车场地职业联赛` / `2026CTCC中国汽车场地职业联赛`。不写键的面板逐字节不变。",
+  "tags": [
+   "skip_phrases",
+   "overlay_card",
+   "wechat_app",
+   "ctcc8",
+   "video_frames",
+   "config"
+  ],
+  "verified": {
+   "date": "2026-11-03",
+   "how": "自检 ROI 173 项全过（+4：整行丢卡 / 忽略空白 / 正文提及保留 / 不配置旧行为）。`python3 -m livepipe run 08-08CTCC_视频号.json --only panels,parse` 零 OCR 复算 rc=0；重新生成的 `00020.1_roi.jpg` 只剩 `1 小兔子乖乖: 大家好啊`，公众号卡不再画框；seg1/2/3 comments 中 `奇瑞汽车>` / `CTCC中国汽车场地职业联赛` / 裸 `奇瑞汽车` 命中 0 条。`check` 通过，`panels.resolved.json` 已带 skip_phrases。",
+   "result": "通过；下游 filter/qualify/export/collect 未重跑"
+  }
+ },
+ {
+  "date": "2026-11-03",
+  "error_message": "快手语料没有表情表：out/ 下只有 douyin/wechat/weibo 三套，08-08CTCC_快手.json 只能 emoji.enabled=false；纯表情评论（只有表情、没有文字）产出为空。用户要求「快手的表情获取」。",
+  "root_cause": "快手的官方表情资产没有现成表；但直播 Web 首页内嵌 `pcLive.webConfig.emojiPanel`（207 个 token→yximgs PNG），此前没有采集器；且快手 App 渲染尺寸与抖音/微信不同（30px / 行距 45），不能套用现有阈值。",
+  "fix": "新增 `livepipe/tools/kuaishou_emoji/` + `livepipe/kuaishou_emoji_table.py`：抓 live.kuaishou.com 页面、解析 emojiPanel、下载 207 张图、建 byId/byToken 表并带实测阈值（height_ratio 0.667 / looks_like 0.82 / min_score 0.83 / min_margin 0.10 / coarse_min 0.55 / min_saturation 20）。接入 SOURCE_TABLES、默认 emoji.tables、emoji_tables 步、config/args、gallery 提示与文档；08-08CTCC_快手.json 开 emoji、build.enabled=true、skip 去掉 emoji_tables。",
+  "tags": [
+   "kuaishou",
+   "emoji",
+   "emoji_table",
+   "live.kuaishou.com",
+   "config"
+  ],
+  "verified": {
+   "date": "2026-11-03",
+   "how": "表：207/207 下载成功；`--only emoji_tables` rc=0（图缓存命中）。识别：seg2 前 60s 带 OCR 窗口（vlx）识别 4 条评论 / 12 个表情（[火]×7、[赞]×5），4 条纯表情评论由 emoji_text 补全；自检 173 项全过；config check 通过。",
+   "result": "通过；现有 rows.jsonl 是表情关着时抽的，需重抽行才会把表情写进现有产出"
+  }
+ },
+ {
+  "date": "2026-11-04",
+  "error_message": "用户报 out/…/快手/seg1/frames 没有识别到表情、没有过滤信息。",
+  "root_cause": "① seg1/rows.jsonl 是快手表情表建好之前抽的，emojis 全为空；② 更严重：parse.calibrate 把行距 45.0 自标成 90.8（快手评论之间夹大量系统行，「含冒号的评论首行」中心间隔正好翻倍，置信度 0.67 过闸）⇒ 相邻评论被当折行续行（用户名粘连/丢失）、表情按 0.667×90.8≈60px 扫（真表情 30px）⇒ 全认不到；③ users*/judgments/all_users 产物不在，过滤链要重跑。",
+  "fix": "08-08CTCC_快手.json 设 parse.calibrate=false（行距/相位/续行/浮层卡均已实测写死）；备份并移走 seg1 rows.jsonl 后重跑 --only panels,parse（vlx，带 kuaishou 表情表）；随后 --only filter,qualify,export,collect 重建过滤信息与交付树。",
+  "tags": [
+   "kuaishou",
+   "calibrate",
+   "row_pitch",
+   "emoji",
+   "filter",
+   "seg1"
+  ],
+  "verified": {
+   "date": "2026-11-04",
+   "how": "三段全量重抽（rc=0）：seg1 584 条 / 94 条带表情 353 个，seg2 613 / 121 / 391，seg3 286 / 70 / 243；标注图已画黄色表情框（00000.0_roi.jpg 见 [赞]×4 / [捂脸][奸笑] / [玫瑰]×2）。filter/qualify/export/collect rc=0：filter 58/58/35、qualify 41 个、交付树 41 账号 / 754 图（mismatch 0）、judgments.jsonl 390 行。",
+   "result": "通过（全量 + 交付）"
+  }
+ },
+ {
+  "date": "2026-11-04",
+  "error_message": "用户报 out/…/快手/seg1/frames 的 00307.2、00117.3、00385.1 三张标注图有问题：送礼浮层卡的 UI 文字、系统行右侧按钮（去助力/去点赞）被当成评论画了框。",
+  "root_cause": "① 送礼弹窗（送礼物卡）盖住评论列表时，卡上的 `抓住机会，和主播互动吧～`/`CHERY`/`1快币208快币`/`立刻送出（1快币）` 被当匿名评论；② `主播拍了拍我的头像：美呆了！` 带冒号，overlay_cards 只认无冒号行 ⇒ 被切成「昵称：正文」；③ 系统行 `X人在点赞主播 去点赞`、`送票助我上榜单吧 去助力` 的按钮被单独 OCR 成一行（无冒号）⇒ 当续行/匿名评论；④ 赞助商横幅/主页卡 `CHERY…` 系列（t≈964–1019）同样漏成匿名评论。跨帧冻结判据失效：弹窗/卡片文案每帧不同且列表不滚动，凑不出「真滚动」帧对。",
+  "fix": "08-08CTCC_快手.json 平台档案 overlay_cards 增补本素材实测短语（点亮粉丝团|送票助我上榜吧|去助力$|去点赞$|抓住机会|快币|免费票次日|^人气票$|^[xX×]\\d+$|成为在线|^CHERY）；新增 skip_phrases=[\"主播拍了拍我的头像：美呆了！\"]（整行匹配、忽略空白，带冒号的系统行也能拦）。--only parse 零 OCR 复算三段并重画标注图，再 --only filter,qualify,export,collect 重建交付树。",
+  "tags": [
+   "kuaishou",
+   "overlay_card",
+   "system_line",
+   "skip_phrases",
+   "gift_panel",
+   "frames",
+   "seg1"
+  ],
+  "verified": {
+   "date": "2026-11-04",
+   "how": "三段复算：逐帧评论 9695 → 9532（seg1），唯一评论 584/613/286 → 561/577/285；junk 短语（去助力/去点赞/拍了拍/快币/CHERY/点亮粉丝团…）在 comments 命中 0。00307.2 该帧 0 条有效评论、标注图不再生成；00117.3、00385.1 由 6 框变 5 框（`去助力`/`去点赞` 消失），人工看图确认。filter/export/collect rc=0：collect 41 账号 / 751 图。",
+   "result": "通过（三帧 + 三段复算；交付树随后被 16:11 用户新起的全量重跑清掉，配置已含修复，正在重建）"
+  }
+ },
+ {
+  "date": "2026-11-05",
+  "error_message": "新素材 /run/media/puyu/A1B7-2982/10.31 抖音试跑（60s 切片，t=1200s）出现 4 行并成 1 条评论：`水滴：下午好 10只做真实测评喜欢的点个关注吧？关注了主 播 13沉着：下午好呀主播` —— 系统通知碎片被当续行粘进上一条评论，紧随其后的真评论 `13沉着：下午好呀主播` 也被吞。",
+  "root_cause": "① 平台档案 calibrate=true 时 calibrate_panels 把 wrap_gap_ratio 自标定到 ~0.95（与风云T7 seg7 的「虚高」同款）：抖音缩进续行实测间距比只有 ~0.62，采样帧里混进药丸/通知块后中位数偏高，0.95 的上沿把「占满一个行距」的左对齐系统通知也放进了续行；② 内置通知短语要求整句「关注了主播」，OCR 把该行折成 `…关注了主` + `播` 两块后匹配不上，前半截成了普通行、后半截 `播` 按续行并入。",
+  "fix": "10-31_抖音.json：parse.calibrate=false（本档案续行靠「贴左沿」那一支认：x1 30~34 < 门槛 36，不依赖 wrap_indent / wrap_gap_ratio 自标定）；overlay_cards 增补折行通知碎片 `关注了主|赞了直播|加入了直播`（只作用于无冒号行）。",
+  "tags": [
+   "douyin_app",
+   "calibrate",
+   "wrap_gap_ratio",
+   "overlay_card",
+   "config",
+   "10.31",
+   "trial"
+  ],
+  "verified": {
+   "date": "2026-11-05",
+   "how": "用修好的配置对同一 60s 切片（抖音 seg1 t=1200~1260）重跑 `python -m livepipe run /tmp/trial_1031/trial_抖音.json --only panels,parse`（vlx 环境）。",
+   "result": "通过（试跑）：28 条唯一评论，四合一消失；`水滴：下午好` 与 `13沉着：下午好呀主播` 各自独立；多行合并 3 条（10.7%）、用户名未识别 1 条、表情 8 条 22 个。"
+  }
+ },
+ {
+  "date": "2026-11-05",
+  "error_message": "用户报交付图 out/10.31/视频号/all_users_正面_3张以上/符华-35/30.jpg 的绿框圈进了下一条评论（`小燕子：奇瑞造车很多年了，技术底子是有的`），并说其它账号也有同样问题。",
+  "root_cause": "视频号配置开着 parse.calibrate=true，`calibrate_panels` 按**每段开头**采 4 帧估行距。seg2/seg3 开头的评论区稀疏、首行间距混着 62/101.5/39/61.5/63/41.5（中位 62）⇒ 标定把行距从 41.0 抬到 58.6/60.4（置信度刚好过 0.6 闸）。行距大于真实行距后，相邻两条评论（实际 ~41px）落进**同一个行槽**，`assemble_row` 把两条文字拼成一句、ROI 取两行并集。反解 rows.jsonl 的槽位拟合行距：seg1 41.02（正常）/ seg2 58.63 / seg3 60.41。全量实测：seg1 并块 1.1%、seg2 18.8%、seg3 23.1%；交付 827 图里 288 张 ROI 高 >51px（34.8%），涉及 28 个账号。",
+  "fix": "10-31_视频号.json：parse.calibrate=false（行距 41.0 实测写死）；因 x_text=30 时「贴左沿」门槛是 −20，续行只能走缩进带 ⇒ 显式加 wrap_indent=true、wrap_gap_ratio=0.75（实测续行 26px=0.63 行距）。抖音/快手配置本就是 calibrate=false，未受影响（抖音当前产物并块 0.4%/0.7%）。",
+  "tags": [
+   "wechat_app",
+   "calibrate",
+   "row_pitch",
+   "socket",
+   "roi",
+   "frames",
+   "10.31",
+   "delivery"
+  ],
+  "verified": {
+   "date": "2026-11-05",
+   "how": "修好的配置对 seg2 两个 70s 切片（t=4100 与 t=0）重跑 `--only panels,parse`；并用 rows.jsonl 拟合行距 + 统计并块率。",
+   "result": "通过（试跑）：两段切片均无行槽并块（ROI 高度 22~24px 单行）；seg2 t=4100 切片 13 条评论里 `符华：保养保险都便宜…` 与 `小燕子：奇瑞造车很多年了…` 各自独立。全量需移走旧 rows.jsonl 后重抽（旧 rows 的槽位/拼句已写死，复算救不回来）。"
+  }
+ },
+ {
+  "date": "2026-11-05",
+  "error_message": "用户报 out/10.31/视频号/seg1/frames/04637.0_roi.jpg：第 5 条把两条评论圈进同一个 ROI（`+7派大星：看直播这趟泉州旅行…很用心` + `摸鱼的西红柿🍅：在泉州开车逛古城…合适`），且摸鱼的西红柿有多个错误（用户名没切出来、`合适` 被读成 `合活` 或单独成一条匿名评论）。",
+  "root_cause": "三处独立缺陷叠在同一帧：① `_indented_continuation` 用 `open_rec['text_box']`（**并集**）的左沿当缩进基准 —— 并进贴左沿折行（x1=21）后并集左沿被拉低，下一条真评论（x1=34）看起来「右移 13px」，被当成缩进续行并进来（这就是第 5 条圈住两条评论；间距 34px=0.83 行距也刚好在 _INDENT_MAX_GAP_RATIO=0.85 以内）。② 续行 `合适` 的左沿实测 33~37，与首行昵称 34~36 **重叠**，`wrap_indent` 的形状带 [x_text−50, x_text)=[−20,30) 接不住：落到下一整数槽就自成匿名评论，和首行挤进同槽时 `assemble_row` 按 x 拼成 `摸鱼的西红柿合活在泉州…`。③ 昵称与正文之间夹着表情 🍅，冒号被 OCR 吃掉：像素冒号检测因**下点只有 2×1（面积 2 < 3）**判不成点对，且 t=4630.9 帧下点 V 只有 78~86、低于 v_min=100；即便找到冒号，`colon_text_fix_masked_only=true` 也挡住未打码昵称的补字，而按字宽等分会把表情（≈2 个汉字宽）摊进字宽、把「：」推进正文一个字。",
+  "fix": "① `livepipe/parsing/layout/roi.py::_indented_continuation` 增加 `base_box`（首行文字框），缩进基准取 max(首行左沿, x_text)，`paragraphs.py` 在新建评论时记首行框、续行合并时不改它。② `10-31_视频号.json` 平台档案加 `wrap_at_text_left=true`，续行走间距软入口（与微博同一套 `_text_left_candidates`，无冒号 + x1 ≤ x_text+8 + 离上一行 0.15~0.75 行距）。③ `parsing/ocr/colon.py`：点面积闸 3→2；`insert_colon_by_pixels` 增加 `blocks` 参数，冒号落在 ≥24px 的块缝里时按**块边界**插「：」（精确落点，不看 masked_only）；配置加 `colon_v_min=80`。新增 selftest 5 条（roi_colon 3、roi_wrap 2）。",
+  "tags": [
+   "wechat_app",
+   "wrap",
+   "indented_continuation",
+   "socket",
+   "colon",
+   "emoji_gap",
+   "roi",
+   "frames",
+   "10.31",
+   "seg1"
+  ],
+  "verified": {
+   "date": "2026-11-05",
+   "how": "selftest 全过（ROI/相邻守卫 173→178 项）；对 seg1 t=4620~4645 与 t=4630.9/4631.0 切片用真实视频重抽 OCR 验证；随后重抽 seg1 全段。",
+   "result": "切片通过：t=4636 起 `+7派大星`（ROI 1016~1065）与 `摸鱼的西红柿`（ROI 1076~1126，content `在泉州开车逛古城，走走停停正 合适`）各自成条；用户名从像素冒号补出；`合适` 挂 9.5 小数槽并进正文。全段重抽结果见下一轮。"
+  }
+ },
+ {
+  "date": "2026-11-05",
+  "error_message": "修完 t=4637 的并条/用户名问题后重抽 seg1，最终 comments.jsonl 里 `摸鱼的西红柿` 仍是 `在泉州开车逛古城，走走停停正`（少了折行 `合适`）。同类截断在 seg1 还有 8 条（`…挺中`/`…挺中肯`、`…正好检`/`…正好检验车子驾驶感舒服…`、`…聪`/`…聪明` 等）。",
+  "root_cause": "去重默认留「最早 / 位移最小」的那次拍摄，而**最早拍到的那次不一定是完整的那次**：手机 App 评论列表平滑滚动，两行评论的第一行刚进可视区、折行还在屏幕下缘时就会被先拍到，那一帧正文是截断的；后面十几帧才完整。另外同一句在不同帧会被 OCR 抖一个字（`午休`/`牛休`、`开着`/`开看`、`什公`/`什么`），去重恰好留下的是抖动那一帧。",
+  "fix": "`parsing/comments/dedup.py` 新增 `_content_consensus`：同一条评论的**全部拍摄**（含因 motion 被跳过的那次）按「行数最多的一档（≥1/3 且 ≥2 次）+ 档内正文多数决（≥2 票且 ≥2/3）」选；单行评论只在**归一化等长**的正文上投票（≥3 次、≥2/3，等长闸挡住吞进系统行/下一条评论的变体）。胜出变体整条记录替换（正文/ROI/t/lines 同源，避免按旧 t 裁新框）；替换后按时间重排，并按文本键再并一次（避免 `什公`/`什么` 被归一成两条重复）。selftest +2。",
+  "tags": [
+   "dedup",
+   "content",
+   "truncated_wrap",
+   "ocr_jitter",
+   "10.31",
+   "seg1",
+   "wechat_app"
+  ],
+  "verified": {
+   "date": "2026-11-05",
+   "how": "对 seg1 现有 rows 零 OCR 复算，比较开关前后的正文差异；selftest 去重断言 44→46 全过。",
+   "result": "通过：7 条正文变化全部是改进（3 条补全折行、2 条去掉吞进来的系统行/`++`、2 条纠正 OCR 抖动）；`摸鱼的西红柿` 变为 `在泉州开车逛古城，走走停停正 合适`（lines=2，ROI 与 t=4631.06 同源）；同句重复记录 269→268。"
+  }
+ },
+ {
+  "date": "2026-11-06",
+  "error_message": "交付树 out/10.31/视频号/all_users_正面_3张以上/ 里同一个人被拆成两个账号：`W-3` 与 `W-5`（昵称 `W` / `W.`）、`期待si-3` / `期待sj-26`；相邻档还有 `李素`/`李素熵`。用户指出后者是评论未完全滑动上来时被拍的。",
+  "root_cause": "OCR 检测框切掉昵称**末尾** 1~2px 或整个末字：`W.` 末尾 2×3px 的句点落在框外；`李素熵` 的末字漏框；`期待sj` 的 `j` 降部画出框高 1px ⇒ 同一份像素在不同 y 的框里读成 `期待si`（实测 1343 vs 42，按单帧多数选代表治不了）。交付层按昵称**原文字符串**认人（account_id.account_key），两种读法各自算「≥3 条正面评论」，于是一个人两个目录。",
+  "fix": "新增 opt-in 平台键 `username_alias` + `parsing/text/badges.py::normalize_username_alias`/`_tail_variant`：同 rid 组内两种读法各 ≥2 次（同一条评论的相邻帧）+ 只差一个尾巴（多/少 1 末字、≤3 个纯标点、等长 ≥4 字换末字）+ 等级标硬闸 ⇒ 按面板内行数多数归一，整块面板统一改写；跑在 `normalize_badge_alias` 之后、`dedup_comments` 之前。接线：overrides/config/args/cli(`--username-alias`)/comments.input/parse_live_comments 导出；`10-31_视频号.json` 开 `\"username_alias\": true`；selftest 新增 12 条（roi_alias ⑥a~⑥j）。",
+  "tags": [
+   "wechat_app",
+   "username_alias",
+   "badges",
+   "account_id",
+   "dedup",
+   "delivery_tree",
+   "10.31",
+   "seg1",
+   "seg2",
+   "seg3"
+  ],
+  "verified": {
+   "date": "2026-11-06",
+   "how": "selftest 全过（ROI/相邻守卫 189 项）；seg1/seg2/seg3 零 OCR 复算（rows.jsonl 复用）：seg1 `W`→`W.` 68 vs 192；seg2 `期待si`→`期待sj` 42 vs 704、`期待s`→`期待sj` 3 vs 704、`李素`→`李素熵` 19 vs 200；seg3 `李素`→`李素熵` 34 vs 301。再跑 filter/qualify/export/collect 重建交付树。；另在 10.31 抖音/快手复算验证：抖音 seg1/2/3 共 39 组、快手 9 组（含 `15云时`/`15云`、`@晓物`/`@晓`、`淇淇她哥叫老昊`/`老吴`、`63350`/`63358`、`毛球不是球?`/`毛球不是球`），同句同时刻证据核对无误。",
+   "result": "三段 comments.jsonl 里 `W.` 8 条、`期待sj` 18 条、`李素熵` 6/7 条各成一个账号；残留：行首药丸档（`+1八重樱` 等）归 badge_alias 管，末字被切成等长另一个字且行数接近时（`宁远1869W`/`宁远18690`）名字表示仍不稳定。；10.31 抖音/快手交付树已重建（119 账号/1256 图、39 账号/665 图）。全部 14 份配置的平台档案已开 `username_alias`。"
+  }
+ },
+ {
+  "date": "2026-11-06",
+  "error_message": "撞库首版 selftest 两处失败：① row 布局样例 `[[\"抖音\",\"小明\",\"小红\"]]` 读到 0 人（`KeyError: '抖音'`）；② 未命中最近分数断言得到 0.6667、期望 2/3。",
+  "root_cause": "① `_pick_column` 的 row 分支只读表头**下面**那一列（col+1），没读表头**同一行**右边连续的人名；② 报告里的分数按 4 位小数落盘，selftest 却拿未舍入的 2/3 比。",
+  "fix": "① row 布局先取表头同一行右侧连续非空单元格，再追加下面各行 col+1；auto 判据不变（哪边非纯数字多选哪边）；② selftest 用 1e-4 容差对 0.6667。另把「有平台表头但按当前 layout 读不到人名」改成独立报错，不再退化成「名单没有平台列」。",
+  "tags": [
+   "list_match",
+   "selftest",
+   "layout",
+   "score_rounding"
+  ],
+  "verified": {
+   "date": "2026-11-06",
+   "how": "python3 -m livepipe match --selftest（60 项）；10.31 真名单三个平台实跑；export_user_images 52 项回归。",
+   "result": "通过。"
+  }
+ },
+ {
+  "date": "2026-11-06",
+  "error_message": "撞库范围扩到直播全量后出现误命中：`天后`↔`明天后天`、`一路顺风`↔`顺风`、`岁月如初1213`↔`12123` 都被判 1.0/0.8（交付树只有 119 个账号时没暴露，直播全量 1633 个就撞出来了）。",
+  "root_cause": "`_partial_norm` 对「短名是长名的前/后缀」一律给 1.0，不看多余那段是什么；2 字短名在长名里的碰巧出现概率随账号基数线性上升，汉字和数字一视同仁。",
+  "fix": "`common.py::_partial_norm`：前后缀截断时，只有短名 ≥3 字、或多余那段不含汉字（数字/符号/字母，如 `用户6758305`、`★1希儿`）才给 1.0，否则退回整体 ratio；夹在长名中间的片段只对 ≥3 字短名逐窗口比。自检补 5 项（80 项全过）。另删掉 `score_norm()` return 之后的旧窗口死代码。",
+  "tags": [
+   "list_match",
+   "matching",
+   "false_positive",
+   "partial_similarity",
+   "stream_scope"
+  ],
+  "verified": {
+   "date": "2026-11-06",
+   "how": "python3 -m livepipe match --selftest（80 项）；10.31 直播全量实跑（抖音 1633 / 视频号 67 / 快手 95 账号）。",
+   "result": "通过；仅直播命中 24 条，抽查无名单外误撞。"
+  }
+ },
+ {
+  "date": "2026-11-07",
+  "error_message": "重跑撞库后，仅直播命中账号的标记图翻倍：赵丽丽 2 张变成 4 张（`1.jpg`+`seg1_1.jpg`、`2.jpg`+`seg1_2.jpg`），HTML/CSV 的图数跟着虚高（抖音 689 → 699）。",
+  "root_cause": "`render.py::_render_seg` 用「目标文件已存在」判断要不要加段名前缀。第一次跑写 `1.jpg`；重跑时 `1.jpg` 还在，于是同一段的图被当成「另一个段」又写了一份 `seg1_1.jpg`。判断依据是文件系统状态，不是本轮归属。",
+  "fix": "改为按本轮的 `owners: dict[账号目录, 段名]` 判断：第一个写这个目录的段用原名，之后的段才加 `<段名>_` 前缀；本轮第一次写时先清掉目录里的旧图（避免上次多出来的文件残留）。`render_missing` 里按段名排序遍历，保证顺序稳定。",
+  "tags": [
+   "list_match",
+   "render",
+   "mark_images",
+   "idempotency",
+   "duplicate_files"
+  ],
+  "verified": {
+   "date": "2026-11-07",
+   "how": "重跑完整 match（含补图，386s）：标记图仍 1526 张；赵丽丽-2 恢复 2 张、在干嘛呢-1 恢复 1 张；抖音 HTML 撞库截图 689 张。",
+   "result": "通过。"
+  }
+ },
+ {
+  "date": "2026-11-07",
+  "error_message": "跨段账号归一的初版把「无数字的标点前缀」也当药丸：快手的 `-风-`(23 条) 被并进 `风-`(1 条)，`~雪`/`雪`、`？？？支`/`支` 也被直接认；同时 `）0176 -> 0176` 在日志里显示成「链式」而不是证据。",
+  "root_cause": "`_prefix_ok` 只看 `_is_badge_token`，而 `-`/`~`/`？` 这类单字符标点也返回 True —— 但快手药丸是**行内**的，真实昵称本来就可能以 `-`/`~` 开头，前缀不是药丸。证据表按字典序 `(a,b)` 存，主写法查找用 `(脏名,主写法)`，前缀类方向相反时查不到，退化成「链式」。",
+  "fix": "`align.py` 把前缀分三类：`strong`（含数字的药丸字形 + 货币符号）、`digit`（1~3 位纯数字，要共用正文或等级标佐证）、`weak`（无数字标点，**只当入围**，须叠加「只差一个字符 + 共用正文≥2」）；证据按 `(脏名, 主写法)` 存，查找两个方向都试；主写法只对 strong/digit 前缀加分。新增 `tools/merge_segments/selftest.py` 15 项断言。",
+  "tags": [
+   "merge_segments",
+   "align",
+   "account_identity",
+   "false_merge",
+   "evidence_key"
+  ],
+  "verified": {
+   "date": "2026-11-07",
+   "how": "三平台重跑 qualify/export/collect：`-风-`/`一风-` 保留为两个账号，`）0176 -> 0176`、`￥63358 -> 63358` 正常合并；视频号 `+1八重樱-10` + `八重樱-6` → `八重樱-16`；抖音 `11义节`→`义节-40`、`8一路顺风`+`路顺风`→`一路顺风-38`；快手 `163358`/`￥63358`→`63358-57`。",
+   "result": "通过。"
+  }
+ },
+ {
+  "date": "2026-11-07",
+  "error_message": "`python3 -m livepipe.dataset review --runs out/10.31 --out out/10.31/dataset` 报 `[scan][warn] out/10.31 下没有 seg*/comments.jsonl —— 跳过` / `一段素材都没扫到`。",
+  "root_cause": "scan_runs 只扫 `--runs` 目录的**直接子目录**（`run.iterdir()` 里含 comments.jsonl 的目录）。out/10.31 的组织是 `<平台>/segN/`，seg 在第二层，所以根目录下一个都匹配不到；素材本身没问题（9 段 comments.jsonl、summary.json 的 video 路径都在盘上可读）。",
+  "fix": "把每个平台目录各当一个 run 传给 --runs（支持 nargs=\"+\"）：`python3 -m livepipe.dataset review --runs out/10.31/抖音 out/10.31/视频号 out/10.31/快手 --out out/10.31/dataset`。撞库结果 目录没有 seg，别传。已用 scan_runs 验证：9 段 / 5870 条，fps 均能读出。",
+  "tags": [
+   "dataset",
+   "review",
+   "scan_runs",
+   "cli_usage",
+   "layout"
+  ]
+ },
+ {
+  "date": "2026-11-08",
+  "error_message": "交付认人逻辑不能只按昵称，也不能一律按 (昵称, 等级标)：用户要求「直播[账号]得区分匿名和非匿名，匿名的等级标得一致」。",
+  "root_cause": "`account_key` 只有两档：username（只看昵称 ⇒ 打码昵称 `爱**` 底下几十个人被并成一个账号）和 nickname_level（一律拆等级 ⇒ 不打码昵称只要 OCR 等级读错/漏读，同一个人就被拆成两个账号）。同一场直播里匿名/非匿名混着出现时两档都不对。",
+  "fix": "account_id 新增 `KEY_NICKNAME_LEVEL_IF_MASKED=\"nickname_level_if_masked\"` + `is_masked()`（末尾星号 * / ＊）：`level_of(comment, split_panels, masked_panels)` 对 masked_panels 里的**打码昵称**取等级标、对**不打码昵称**一律返回 \"\"。配置链：config/panels 新增 `masked_identity_panels()`、`identity_panels()` 同时包含两种口径；args 新增 `identity_masked`；user_filter 新增 `--identity-masked` 并传给 `group_accounts`；remedy_badges 的 check_cache/new_level_index 同步。【更正 2026-11-08】当时写成「5 份 09-05 配置已设 if_masked」，实际按素材核过：整场打码的走 `nickname_level`（风云A9L渠道_抖音 99% 行打码）、整场不打码的保持 `username`（A9L视频号 0%、猎鹰抖音 0.2%、猎鹰快手 0%）；只有匿名/非匿名**混着出现**的场次才用 `nickname_level_if_masked`。",
+  "tags": [
+   "account_id",
+   "account_key",
+   "masked",
+   "nickname_level",
+   "user_filter",
+   "qualify",
+   "config"
+  ]
+ },
+ {
+  "date": "2026-11-08",
+  "error_message": "交付树 `all_users_正面_3张以上/` 里 `小___` 目录混进别的匿名用户（`健***`/`爱***` 等都并进 `小***`）；`木___-5` 与 `木___◆15-11` 其实是同一个人却没并成一个账号。",
+  "root_cause": "两处。① 被打码昵称当普通昵称做模糊归一：`consolidate_users` 只要相似度 ≥0.7 且共用 ≥2 条正文就并 —— 打码名长度 3~4、只差第一个字时 similarity≈0.75，模板化直播里任意两号共用文案又很常见，于是 `小***`/`健***`/`爱***` 等 51 个名字被并进 `小***`（67 条 rename）。② 药丸数字被 OCR 并进昵称（`15木***`，badge_text 为空）时，改名到 `木***` 但 level 仍是 \"\"，这 5 条落进 `(木***, \"\")`，与读到等级的 `(木***,15)` 成了两个目录。",
+  "fix": "`account_id.visible_name()`（星号前那一截）。段内 `normalize_username_alias` 与跨段 `consolidate_users` 都加打码分支：可见部分逐字 100% 相同 + 两边等级标都读到且一致才并；形近/大小写/共用正文对打码名一律关闭。`consolidate_users(promote_prefix_level=)`：按等级认人时把数字药丸前缀补回 level（`15木***`→level 15），`qualify` 用 users.json 的 identity_panels 决定是否开。自检：跨段 28 项、解析 193 项（新增 4 条打码回归）、account_id 38 项。重跑 `--only qualify,export,collect`：103 个账号，`木___◆15-16`、`健___◆7-18`、`小___` 各档只剩 `小***`，rename 只剩 11 条数字药丸前缀 + 1 条 `大**→大***`。",
+  "tags": [
+   "account_id",
+   "masked",
+   "visible_name",
+   "merge_segments",
+   "align",
+   "badges",
+   "qualify",
+   "false_merge"
+  ]
+ },
+ {
+  "date": "2026-11-08",
+  "error_message": "交付树里 `咕___◆4-44` 与 `咕___-7` 被拆成两个账号，实际是同一个人（用户确认；导出图里该行明确写着 `◆4 咕***：这波宠粉必须给满分`）。",
+  "root_cause": "`咕***` 有 7 条评论的等级药丸在屏幕上清晰可见，但整屏 det+rec 漏读（badge_text=None），dedup 的跨帧补票也没补到（同一条评论的其它帧同样没读出）。交付按 (昵称, 等级标) 认人 ⇒ 这 7 条落进 `(咕***, \"\")`，与读到 ◆4 的 44 条分成两个目录。配置里 `parse.badge_reread` 是默认关闭的，所以没有任何机制回原帧按药丸带重读。",
+  "fix": "在 `09-05风云A9L渠道_抖音.json` 的 parse 段打开 `\"badge_reread\": true`，然后从 rows.jsonl 复算：`run --only parse,filter,qualify,export,collect`。二次读数（只跑识别、跳过 det、跨帧 ≥2 票）在三段共补了 82+24+19=125 条，自证一致率 98.0%/100%/98.8%。结果：`咕***◆4` = 50 条，`咕___-7` 消失；20 个无等级目录只剩 8 个（其余都能回读出等级并并入真账号）。剩余的 `N***`/`魂***`/`小***` 等无等级目录经查导出图确认**屏幕上真的没有粉丝团药丸**（不是漏读），`(昵称, \"\")` 档是正确结果。",
+  "tags": [
+   "badge_reread",
+   "badge_ocr",
+   "account_key",
+   "nickname_level",
+   "qualify",
+   "collect",
+   "false_split"
+  ]
+ },
+ {
+  "date": "2026-11-09",
+  "error_message": "09-06 猎鹰智驾快手配置里 `kuaishou_large` 档案显式写 `\"x_ignore_from\": null`，parse 一跑就崩：`TypeError: float() argument must be a string or a real number, not 'NoneType'`（livepipe/parsing/ocr/overrides.py:_apply_panel_override）。",
+  "root_cause": "`_apply_panel_override` 对 `y_phase / x_text / x_ignore_from / badge_span` 一律 `int(round(float(merged[k])))`，只判断键在不在、没判断值是不是 None；而 CONFIG.md 明确写 `x_ignore_from` 类型是 `int | null`，`null` = 关闭浮层闸，是合法值。以前没暴露是因为旧配置都用「不写这个键」而不是「显式写 null」。",
+  "fix": "改成 `if merged.get(k) is not None:`（None 保留原样，交给下游 `panel.get(...)` 判空）。同一份配置里 1968×3150 大档还踩了第二个坑：`x2_from=\"window\"` 的窗口右沿只认全局 `panels.auto.frame_width`（本配置只能是 720），会把 1968 宽的画面裁在 720 ⇒ 大档改用 `x2_from=\"content\"`（rect x2=1968 作上界）。修后解析自检 193 项全过，快手大档 60s 切片抽出 18/23 条评论、无系统行残留。",
+  "tags": [
+   "overrides",
+   "x_ignore_from",
+   "null",
+   "panel_config",
+   "crop",
+   "x2_from",
+   "frame_width"
+  ]
+ },
+ {
+  "date": "2026-11-09",
+  "error_message": "用户纠正：撞库池子只含「有正面评论」的账号 —— 只发负面/中性评论的人在直播里明明出现过却撞不出来（10.31 抖音池子 1633，实际评论账号 2204）。",
+  "root_cause": "load_stream_accounts 只读 seg*/users.jsonl（filter 产物，按 min_positive≥1 条正面筛过）；撞库的匹配本身不看评论内容，池子却继承了 filter 的情绪门槛，负面/中性评论者被静默排除。",
+  "fix": "sources.load_seg_accounts：优先读 seg*/comments.jsonl（parse 产物，全部评论），用 user_filter.group_accounts 按 (昵称, 等级标) 重建账号（排除词/identity_panels/identity_masked 从段 users.json 抄，与 filter 同口径），评论标签按平台 judgments.jsonl 回填（缺的按中性）；无 comments.jsonl 的老产物退回 users.jsonl 并告警。render 同步：零正面命中按正面/中性/负面全部标签现补图（否则 export 一张都挑不出）。另加 --video-map 前缀重映射，素材盘目录挪动后 summary.json 里的旧视频路径失效也能补图。自检 92→106 项。",
+  "tags": [
+   "list_match",
+   "match",
+   "stream_pool",
+   "comments",
+   "positive_only",
+   "render",
+   "video_map"
+  ]
+ },
+ {
+  "date": "2026-11-10",
+  "error_message": "用 PyAV 做无损 stream copy 裁剪录屏尾段时，`out.add_stream(template=in_stream)` 报 `TypeError: add_stream() takes at least 1 positional argument (0 given)`。",
+  "root_cause": "PyAV 18.1.0 移除了 `add_stream()` 的 `template=` 关键字（旧版 PyAV 可用）；新 API 改为独立的 `add_stream_from_template()`。",
+  "fix": "改用 `out.add_stream_from_template(in_stream)`（等价于按输入流的编解码参数建输出流，可直接 stream copy）。2026-09-09 猎鹰批次的三个 `*_live.mp4` 裁剪副本即用此法生成；`add_stream(in_stream.codec_context)` 也可以，但模板法更明确。",
+  "tags": [
+   "pyav",
+   "stream-copy",
+   "trim",
+   "media",
+   "api-change"
+  ]
+ },
+ {
+  "date": "2026-11-10",
+  "error_message": "对 1968×3150 的长录屏调用 `cv2.VideoCapture.set(cv2.CAP_PROP_POS_FRAMES, near_end)` 返回 False，无法定位到末段取帧。",
+  "root_cause": "OpenCV 的 FFmpeg 后端对超大分辨率 / 长 GOP 文件不能可靠地按帧号随机定位，`set` 直接失败（返回 False），随后 `read()` 拿到的不是目标位置。",
+  "fix": "改用 PyAV：`container.seek(int(t * av.time_base))` 定位到目标附近，再逐帧解码取最后一帧（`frame.to_ndarray(format='bgr24')`）。本次快手 1968×3150 末段裁剪 / 末帧确认即用此法。",
+  "tags": [
+   "pyav",
+   "opencv",
+   "seek",
+   "video",
+   "large-resolution"
+  ]
+ },
+ {
+  "date": "2026-11-10",
+  "error_message": "快手 1968×3150 长录屏 `16：11-17：06.mp4`（55.3min）前段 OCR 正常、后段整段读不出（画面上下颠倒），但 ffprobe 显示文件没有 rotation 元数据。",
+  "root_cause": "文件不是整段旋转：前 260.6s 画面正立，之后编码进画面的像素本身上下颠倒（rotation=0）。对整文件加 `-display_rotation 180` 会把正立的前段也翻倒，不加则后段不可读。",
+  "fix": "按翻转点拆成两个无损流拷贝：正立段 `ffmpeg -i 原 -t 260.6186 -map 0 -c copy a_upright.mp4`；倒置段 `ffmpeg -ss 260.6186 -display_rotation 180 -i 原 -map 0 -c copy b_rot180.mp4`（OpenCV 默认 CAP_PROP_ORIENTATION_AUTO=1，读帧自动转正）。切点取翻转后的第一个关键帧 260.6186s；配置里该文件拆成两段（快手 7 段）。已用 OCR 验证 b 段 16:16–17:06 时间戳/评论均可读。",
+  "tags": [
+   "ffmpeg",
+   "rotation",
+   "opencv",
+   "video",
+   "screen-recording",
+   "kuaishou"
+  ]
+ },
+ {
+  "date": "2026-11-10",
+  "error_message": "09-10 快手 720×1560 短切片（seg1 t=1800~1920s）的 comments.jsonl 里出现匿名垃圾行（`「官方扶持！` / `加「官方扶持」` / `来白短视频` / `来白推` / `消风…丝团灯牌`），以及 `4粉丝团清风徐来` 这类带粉丝团药丸前缀的假账号。",
+  "root_cause": "① 进房/粉丝团灯牌通知的 OCR 变体（官方扶持、来白、丝团灯牌）不在 overlay_cards 短语表里；② `清风徐来在粉丝农场收获了金萝卜！` 那一行被 group_rows 判成小数槽位的折行，走 continuation 分支绕过 classify_line 的 overlay_cards；③ `N粉丝团` 药丸与昵称被 OCR 并成一个文字框（x1=126 > x_text=105），前缀留在用户名里，现有 badge_alias 只在同句有干净读法时归一。",
+  "fix": "配置层：`09-10猎鹰智驾_快手.json` 两档 overlay_cards 追加 `官方扶持|^来白|丝团灯牌|团灯牌`；短切片逐条复测命中，真评论 `昔梦美食：我爸那辈人就信奇瑞发动机` 不命中。②③ 是管线既有行为，配置无开关，已在配置文件头与 STATUS 注明边界；全量跑完后按 users.jsonl 里的 `*粉丝团*` 账号人工核对，若量大再考虑在 parsing/text/badges.py 扩展 `_FAN_BADGE_RE` 支持 `粉丝团`。",
+  "tags": [
+   "kuaishou",
+   "overlay_cards",
+   "ocr",
+   "config",
+   "livepipe",
+   "09-10"
+  ]
+ },
+ {
+  "date": "2026-11-10",
+  "error_message": "09-12 CTCC 三份末段第一次裁切（1507.5 / 1742.4 / 6905.6s）的末帧仍是「直播已结束」页；抖音末帧甚至是整屏广告（`万能账户悄悄吃掉你的收益` 那一屏），不重裁会被 OCR 读成大量匿名评论。",
+  "root_cause": "直播终点是用 cv2.VideoCapture.set(CAP_PROP_POS_MSEC) 采样得到的；该定位在这些长录屏上不可靠（本仓库已有同类记录），采到的「live」点实际已经越过直播终点。另外「直播已结束」四个字比底部输入栏消失晚 2~3s，按它判也会多切一点。",
+  "fix": "改用 PyAV `container.seek(int(t*av.time_base))` 解码取帧；判据改为**底部输入栏**（抖音/快手 `说点什么`、视频号 `聊一聊`）在不在，对终点做 0.5s 二分。实测最后直播点 1505.34 / 1738.26 / 6903.02s，各留 0.2s 余量重裁为 1505.1 / 1738.0 / 6902.7s；三份末帧复核 OCR 均有输入栏、无「直播已结束」，配置与 .wolf 文档同步更新。",
+  "tags": [
+   "09-12",
+   "ctcc",
+   "trim",
+   "pyav",
+   "opencv",
+   "ocr",
+   "livepipe"
+  ]
+ },
+ {
+  "date": "2026-11-11",
+  "error_message": "远程批次 09-10 视频号：./run.sh 的建表步骤四个平台全部「跳过（build.enabled=false）」，随后 parse 报「表情表 /root/livepipe_batches/09-10猎鹰智驾_视频号/out/wechat_emoji/wechat-emoji.json 里一条可用的模板都没有（图没下全？）」，该面板跳过表情识别。",
+  "root_cause": "两层叠加：① emoji.tables.*.build.enabled 的默认值是 false（livepipe/config/defaults.py），09-10 配置没有写 emoji 段 ⇒ run.sh 特意跑的 --only emoji_tables 只打「跳过」空转，远程不下载任何表情图；② upload_livepipe_ssh.py 在上传表情表时只加入 *-emoji.json 一个文件，不传同目录 img/（109 张 png / 888K）⇒ gallery.load_emoji_gallery 按 <表目录>/img/<img> 找图，远程 109 条记录全 missing，gal 为空抛 SystemExit，video_rows 捕获后降级为「跳过表情识别」。",
+  "fix": "在 09-10 配置里加 emoji.tables.wechat.build.enabled=true（深合并，只覆盖这一个字段），重传后远程 ./run.sh --only emoji_tables 从 codeload.github.com 拉 4.7MB tarball、解出 109 张 png 到 <base_dir>/out/wechat_emoji/img 并重建表；远程 load_emoji_gallery 验证 109 个模板、阈值 0.8/0.85。注意建表脚本无图片缓存，每次 run.sh 都会重下，需要时用 LIVEPIPE_SKIP_EMOJI=1。/ 待办：upload_livepipe_ssh.py 传表时应把 img/ 一起纳入上传计划。",
+  "tags": [
+   "09-10",
+   "wechat",
+   "emoji",
+   "emoji_tables",
+   "ssh-upload",
+   "livepipe",
+   "remote"
+  ]
+ },
+ {
+  "date": "2026-11-11",
+  "error_message": "同一根因波及 09-10 及以后所有批次：抖音 4 份（09-10/09-12/09-13/10-31）与视频号 09-12/09-13/10-31 的配置都没有开 build.enabled，远程批次既没有 img/、也不会自建表。",
+  "root_cause": "与 09-10 视频号同因：upload_livepipe_ssh.py 只传 *-emoji.json、不传 img/；而这些配置要么没写 emoji 段（抖音/视频号），要么 build.enabled=false。",
+  "fix": "给 7 份配置补 emoji.tables.<src>.build.enabled=true（抖音 214 张走 www.douyin.com 官方表情接口，约 1 分钟；视频号 109 张走 codeload.github.com tarball）。服务器实测：抖音 214、快手 207（原本就开着）、视频号 109 全部建表成功；10-31 两份因外置盘未挂载，check 跳过视频存在性，用 _parse_json + _deep_merge 单独验证语法与开关。",
+  "tags": [
+   "09-10",
+   "09-12",
+   "09-13",
+   "10-31",
+   "douyin",
+   "wechat",
+   "kuaishou",
+   "emoji_tables",
+   "remote"
+  ]
+ },
+ {
+  "date": "2026-11-11",
+  "error_message": "09-16 素材量版式时，用 PyAV 按 t 秒抽帧，t=60/300/900/1500/2100 抽出来的帧竟然完全相同（评论内容 40 分钟不变），差点把片尾的评论列表当成整场的版式。",
+  "root_cause": "container.seek(offset, stream=st) 的 offset 单位是 **stream.time_base**（本批 1/90000），不是微秒。按 int(t*1_000_000) 传，等价于 seek 到 1111 分钟之后 ⇒ 每次都落到片尾最后一帧。",
+  "fix": "改成 c.seek(int(t / float(st.time_base)), stream=st)，再逐帧 decode 到 pts>=t；修正后 t=60/300/900/1500/2100 返回 60.02/300.00/900.02/1500.02/2100.01s。measure/scan 脚本（/tmp 下的临时脚本）同步改。",
+  "tags": [
+   "pyav",
+   "seek",
+   "time_base",
+   "measure",
+   "09-16",
+   "老章拆车"
+  ]
+ },
+ {
+  "date": "2026-11-11",
+  "error_message": "跑 09-14艾瑞泽8CTCC_视频号 时 parse 第一步崩：ModuleNotFoundError: No module named 'rapidocr_onnxruntime'；换成正确的解释器再跑，seg1 又变成『已有 rows.jsonl ⇒ 复算』并产出 0 条评论。",
+  "root_cause": "两件事叠在一起：① 用户用的是 base conda 的 `python`（/home/puyu/anaconda3/bin/python），OCR 依赖 rapidocr_onnxruntime 只装在 vlx 环境；② 之前中断的运行在 <段目录>/rows.jsonl 留下 **0 字节文件**，而 config/paths.py:segments 只判 `rw.exists()` 就把它当复算输入 ⇒ 跳过 OCR、从空文件复算出 0 条评论（还会把已有 comments.jsonl 覆盖成空）。",
+  "fix": "① 用 /home/puyu/anaconda3/envs/vlx/bin/python 跑（每份配置头部都写了 P=…）；② 删掉 0 字节的 rows.jsonl（本次 seg1/seg2）再 `--only panels,parse`。代码层待改：`rw.exists()` 应同时判 `rw.stat().st_size > 0`，否则中断过的主机永远算不出评论且不报错。",
+  "tags": [
+   "livepipe",
+   "rows",
+   "resume",
+   "0-byte",
+   "conda",
+   "rapidocr",
+   "09-14",
+   "视频号"
+  ]
+ },
+ {
+  "date": "2026-11-11",
+  "error_message": "09-22 微博 590×1280 首次按评论行距 78.5 解析：60s 切片 33 条唯一评论里 31 条「多行合并」，用户名把「榜N」和后半句一起吞掉、正文跨两条评论粘连（`沟里六块腹肌的奶茶：我不如加点钱上风云了，推 灵活看不过来来了：…`），text_box 高达 338px。",
+  "root_cause": "row_pitch 取了**评论行距** 78.5，而折行续行只离首行 26px（0.33 个行距）⇒ 低于 group_rows 把「同一视觉行的兄弟碎片」认领进来的 0.4×pitch 闸（31.4px）。续行被认成折行后，把它的首行当 sib 一起塞进 k±0.5 小数槽；assemble_row 按 x1 排序（续行 x1=27 < 首行 x1=28）⇒ 顺序倒置，再叠上下一条评论的头就粘成一长句。写 52（单行评论间距）会好一些但两行评论与下一条差 1.51 个行距，实测丢 8 条。",
+  "fix": "row_pitch 取**评论行距的一半** 39.2：两行评论正好 2 槽、单行评论 1.32 槽、续行 0.66 槽（>0.4 不被当 sib、<0.73 过续行闸）。同一 60s 切片实测 44 条唯一评论（78.5→33、52→36），用户名/正文顺序正确、无重复；裁切 6 条为面板顶部首行已滚出的孤续行。",
+  "tags": [
+   "livepipe",
+   "微博",
+   "weibo",
+   "row_pitch",
+   "wrap_at_text_left",
+   "assemble_row",
+   "09-22",
+   "奇瑞QQ3"
+  ]
+ },
+ {
+  "date": "2026-11-14",
+  "error_message": "09-22 视频号三份批次首次 batch_local --apply 全部 rc=1：parse 报 ModuleNotFoundError: No module named 'rapidocr_onnxruntime'；修好解释器后重跑又在 qualify 报「一段的用户表都没有」，parse 显示「解析: 0 条评论」。",
+  "root_cause": "两段独立问题：① batch_jobs.local.json 没写 conda_env，生成的 run.sh 用 base 解释器，base 没装 rapidocr；② 第一次失败时 parse 已创建 0 字节 rows.jsonl，paths.segments() 只看 rw.exists() ⇒ 重跑走「零 OCR 复算」从空文件解析出 0 条评论。另：vlx 激活钩子引用未绑定变量 NVCC_PREPEND_FLAGS，run.sh 的 set -u 会让 conda activate 整段中止。",
+  "fix": "① batch_jobs.local.json 设 conda_env=vlx（/home/puyu/anaconda3/envs/vlx/bin/python）；② livepipe/config/paths.py segments()：rows.jsonl 要求 size>0 才算已有行序；③ batch_local.py / upload_livepipe_ssh.py 生成的 run.sh 在 conda activate 前后 set +u / set -u；④ batch_local.py --retry-failed 能真正重启 phase=failed/stale 的任务，--overwrite 强制重新组装并重写 run.sh。",
+  "tags": [
+   "batch_local",
+   "conda",
+   "vlx",
+   "rapidocr_onnxruntime",
+   "rows.jsonl",
+   "resume",
+   "qualify",
+   "09-22",
+   "奇瑞QQ3"
+  ]
+ },
+ {
+  "date": "2026-11-15",
+  "error_message": "撞库补图时 `--video-map` 不生效：export 报 PermissionError [Errno 13] Permission denied: '/root/livepipe_batches/09-16老章拆车_抖音/videos/老章说车/19：40-20：20.mp4'。",
+  "root_cause": "``render._resolve_video`` 先用 ``Path(video).is_file()`` 试探 summary.json 里的旧路径；旧路径父目录 ``/root`` 无读权限时 ``stat`` 抛 ``PermissionError``，函数在进入 ``video_map`` 循环前就异常退出，重映射永远轮不到。",
+  "fix": "新增 ``_isfile()`` 包装 ``try/except OSError``，原路径与重映射候选都用它；自检加一条「路径中间是普通文件（NotADirectoryError）」覆盖异常分支。",
+  "tags": [
+   "list_match",
+   "撞库",
+   "--video-map",
+   "render_missing",
+   "PermissionError",
+   "/root"
+  ]
+ },
+ {
+  "date": "2026-11-15",
+  "error_message": "verify 报「各段导出目录的平台名不一致（kuaishou_large、快手）」：export 按档案名建了 kuaishou_large/kuaishou_480/kuaishou_720/douyin_app_480/weibo_app 目录，没落到中文平台目录。",
+  "root_cause": "配置给新版式起了档案名（kuaishou_480/kuaishou_720/kuaishou_large/douyin_app_480/weibo_app）当面板 platform，但 PLATFORM_CN（export_user_images/common.py 与 verify_run/common.py 两处副本）没收这些名字，platform_dir() 原样透传 ⇒ 同一平台拆成两个目录名。",
+  "fix": "两处 PLATFORM_CN 同步补 5 个别名（kuaishou_480/kuaishou_720/kuaishou_large→快手，douyin_app_480→抖音，weibo_app→微博），自检补 5 条断言；盘上 24 个段级导出目录直接 mv 成中文名（manifest 内 rel 路径不含平台段，改名安全）。09-06 快手、09-10 快手、09-22 微博 verify 转 0 错误 0 警告。",
+  "tags": [
+   "export",
+   "verify",
+   "PLATFORM_CN",
+   "平台名",
+   "档案名",
+   "collect"
+  ]
+ },
+ {
+  "date": "2026-11-16",
+  "error_message": "全量撞库重跑后，09-05风云A9L、09-06、09-07 仍有大量「仅直播命中」和「未命中最近账号」补不了图：export 报「取原帧要视频：summary.json 里没有 video，用 --video 指定（当前 '/home/puyu/work/data/...'）」。",
+  "root_cause": "重跑脚本给所有场次共用一份 --video-map 列表，但列表只覆盖 /root/livepipe_batches/... 前缀（远程批次）；这三批是本地老批次，summary.json 里记的是 /home/puyu/work/data/...，重映射匹配不上，回落到不存在的旧路径。素材实际都在 /run/media/puyu/MyDisk 下且文件名一致。",
+  "fix": "补 --video-map /home/puyu/work/data=/run/media/puyu/MyDisk 后重跑 09-05风云A9L下午、09-06上午/下午、09-07上午/下午 5 场，rc=0 且补图警告清零（09-05风云A9L 未命中最近图 12→20 账号，09-06 抖音段、09-07 快手段全部出图）。09-05猎鹰上午因素材在未挂载的 A1B7-2982，暂无法补。",
+  "tags": [
+   "match",
+   "render",
+   "video-map",
+   "素材路径",
+   "补图",
+   "work/data"
+  ]
+ },
+ {
+  "date": "2026-11-16",
+  "error_message": "新批次 2026-0930-1006《全球车的中国路》素材目录名与实际平台不符：9.30「快手/」里是视频号录屏、「视频号/」里是快手录屏；10.02「快手/1」里是抖音录屏。按目录名写配置会把行距/表情表配错，整片认不出。",
+  "root_cause": "录屏归档按设备/批次编号命名（1/2 子目录混装），目录名不是平台事实；同一天三个平台的录屏被交叉放进不同文件夹。",
+  "fix": "写配置前先 OCR 一帧按画面关键词判平台（视频号=`聊一聊`；快手=`小时榜`/`L1成就馆`/`打卡领亲密值`；抖音=`人气榜`/`人气票`），按实际平台重新分组；配置头保留来源目录，便于复核。16 份配置全部按实际平台生成。",
+  "tags": [
+   "livepipe",
+   "config",
+   "platform",
+   "素材归档",
+   "全球车的中国路"
+  ],
+  "verified": {
+   "date": "2026-11-16",
+   "how": "对 52 段逐段 OCR 分类并按实际平台重建 16 个分组；三平台各做 120s 试跑（抖音 57 / 快手 37 / 视频号 15 条唯一评论）。",
+   "result": "平台判定与抽帧目检一致；9.30 两个文件夹内容互换、10.02 快手/1=抖音 已确认。"
+  }
+ },
+ {
+  "date": "2026-11-16",
+  "error_message": "视频号配置的评论 rect 顶端压在场次横幅上：`第三站（10.5-6日）：奇瑞QQ-…` 带冒号被当评论读进交付（用户名=`第三站…`）；右下「若主播7天内再次开播 / 提醒一次」订阅卡也被并进上一条评论。",
+  "root_cause": "locate 的 y1 取首条含冒号行再上放 80px，视频底部的场次横幅本身带冒号 ⇒ 被当成评论行；订阅卡文字块左沿≈450，旧 x_ignore_from=500 拦不住。",
+  "fix": "逐段 OCR 找横幅行（`第[一二三…]站`/`主驾开播`/`安全驾`，块宽>200px），rect y1 抬到横幅底+3（视频号约 631–634）；视频号 x_ignore_from 改 440（评论块 x1≤100、订阅卡 x1≈450）；overlay_cards 补 `若主播7天|再次开播|提醒一次`。",
+  "tags": [
+   "livepipe",
+   "panels",
+   "rect",
+   "banner",
+   "wechat_app",
+   "全球车的中国路"
+  ],
+  "verified": {
+   "date": "2026-11-16",
+   "how": "10.06 视频号 120s 试跑（调整前/后各一次）比对 comments.jsonl。",
+   "result": "调整前 16 条（含横幅假评论 + 一条被卡片串接的评论）；调整后 15 条，横幅/订阅卡均不再出现。"
+  }
+ },
+ {
+  "date": "2026-11-16",
+  "error_message": "用 `--print-config` 生成的临时切片配置跑 parse 时，实际解析的是原始整段视频，并把 rows.jsonl 写进真实产出目录（而不是 /tmp 的切片输出）。",
+  "root_cause": "`--print-config` 输出带有内部缓存键 `_videos` / `_segments` / `_judgments_cache`；`segments()` 见到 `_segments` 就直接返回，忽略后来修改的 `input.videos` / `output.dir`。",
+  "fix": "生成临时切片配置时先剔除所有 `_` 开头的键，再改输入/输出；误跑进程已停止，保留 seg1 的部分 rows.jsonl（1811 行 / 前 1126.8s）供正式跑 `--resume` 续用。该经验已记入 cerebrum。",
+  "tags": [
+   "livepipe",
+   "config",
+   "print-config",
+   "slice",
+   "segments"
+  ],
+  "verified": {
+   "date": "2026-11-16",
+   "how": "对比 /proc/<pid>/fd：fd 8 打开原始视频、fd 3 写入真实 out 目录；剔除 `_` 键后重跑 60s 切片。",
+   "result": "两个切片按 /tmp/lp1025check/out3 输出正常跑完（seg1 15 条 / seg2 12 条唯一评论）；真实 seg1 只留下可续跑的 rows.jsonl。"
+  }
+ },
+ {
+  "date": "2026-11-17",
+  "error_message": "迁移 out 到外置盘时，路径改写脚本重复运行，给 66 份 JSON 配置各插入了两行 \"base_dir\"。",
+  "root_cause": "insert_base_dir() 只根据配置结构（默认表情表缺 path）决定插入，没有先检查文件中是否已存在 \"base_dir\" 键 ⇒ 脚本不幂等，第二次运行重复插入。",
+  "fix": "/tmp/rewrite_out_paths.py 的 insert_base_dir() 开头加 re.search(r'^\\s*\"base_dir\"\\s*:', t, re.M) 命中即返回；再写去重脚本删掉重复行（保留一行）。",
+  "tags": [
+   "json",
+   "config",
+   "base_dir",
+   "idempotency",
+   "migration",
+   "out"
+  ],
+  "verified": {
+   "date": "2026-11-17",
+   "how": "重跑改写脚本输出 changed 0 files；grep -c base_dir 每份配置恒为 1；用 livepipe.config.load(check_videos=False) 校验可加载配置的 output.dir 与 emoji 路径全部在新根。",
+   "result": "88 份配置中 77 份正常加载，11 份加载失败与改动前完全一致（历史遗留空 input / 示例配置）。"
+  }
+ },
+ {
+  "date": "2026-11-17",
+  "error_message": "livepipe oss --selftest 在 finalize 用例崩溃：OssIngestError: 待收尾文件不存在：.../gate.mp4.part。",
+  "root_cause": "tests/README 要求“探不到时长就拒绝收尾”，ingest.finalize_part 默认却允许 duration_s=None 并改名；首个用例改名后，后续用例复用同一 .part 报不存在。三方语义不一致。",
+  "fix": "finalize_part 默认要求 duration_s>0，新增 allow_no_duration / --allow-no-duration 逃生阀；expect_duration 始终优先；selftest 拆独立文件并补 0/负数/NaN 用例。",
+  "tags": [
+   "oss_ingest",
+   "ingest",
+   "selftest",
+   "duration",
+   "semantics"
+  ],
+  "verified": {
+   "date": "2026-11-17",
+   "how": "python3 -m livepipe oss --selftest；并跑 selftest_manifest / selftest_sync。",
+   "result": "299 项全过，EXIT=0。"
+  }
+ },
+ {
+  "date": "2026-11-17",
+  "error_message": "10-19 六个 _live 裁尾段 trim_s 全为 null，P1 上传清单缺裁尾区间。",
+  "root_cause": "_trim_range 只认配置 start+duration 或文件名 _<start>-<end>；10-19 的 dy_qq_16-31-17-00_live.mp4 两者都没有，直接 return None。",
+  "fix": "文件名校验失败但已探到有效 duration_s 时，回退 [start or 0, start+duration_s]；补自检用例。",
+  "tags": [
+   "oss_ingest",
+   "trim_s",
+   "manifest",
+   "10-19"
+  ],
+  "verified": {
+   "date": "2026-11-17",
+   "how": "重生成 10-19奇瑞创新大会_抖音奇瑞汽车.json。",
+   "result": "seg5 trim_s=[0.0, 5455.716033]；6 个 media 裁尾均为 0-<duration>。"
+  }
+ },
+ {
+  "date": "2026-11-17",
+  "error_message": "P0 上传清单 2 个整段 dst 丢失事件目录：~/oss-bucket/直播data/录屏/9.30/...（应为 .../录屏/2026-0930-1006《全球车的中国路》/9.30/...）。",
+  "root_cause": "生成脚本一度把索引根放宽为父目录 直播data/录屏（412 对象），dst 少了 event 层；同时两个事件的 81 个对象混在同一候选池，存在跨事件同字节误配风险。",
+  "fix": "两批各自用事件根建索引（global 51 / 1019 30），匹配限定事件内；dst 用父根+事件目录拼接；脚本加 CSV 29 行/P1 字节/trim_s 非空硬校验。",
+  "tags": [
+   "oss_inventory",
+   "p1",
+   "dst",
+   "index",
+   "cross-event"
+  ],
+  "verified": {
+   "date": "2026-11-17",
+   "how": "两遍 scripts/build_oss_inventory.py --out-dir /tmp/idem1|2；diff -r；核对 CSV。",
+   "result": "exit 0/0，diff 为空；29 行、46,520,729,506 B；2 个 full dst 含事件目录。"
+  }
+ },
+ {
+  "date": "2026-11-17",
+  "error_message": "P0 summary 的 coverage.indexed_videos 写 51，映射引擎实际只有 50：0 字节百度云临时文件被算进索引。",
+  "root_cause": "scripts/build_oss_inventory.py 的 scan_oss_entries 只按视频扩展名过滤，没有复用 manifest 的临时名/0 字节规则。",
+  "fix": "scan_oss_entries 复用 common.is_temp_name 并跳过 size<=0；两批改为 50/30、合计 80；README 定义“可用视频”。",
+  "tags": [
+   "oss_inventory",
+   "coverage",
+   "temp-file",
+   "review"
+  ],
+  "verified": {
+   "date": "2026-11-17",
+   "how": "重跑 build_oss_inventory.py 并核对 summary.coverage",
+   "result": "global 50 / 1019 30 / total 80；53/27/2 与字节不变"
+  }
+ },
+ {
+  "date": "2026-11-17",
+  "error_message": "P1 补传后重跑 P0 脚本得到 55/0，却因基线只认 53/2 而 EXIT 1，操作者做完补传反而拿不到绿色验收。",
+  "root_cause": "acceptance.state 写死“待 P1 补传”，校验只接受一套 EXPECTED，phase 没有按实际数字判定。",
+  "fix": "新增 P1_EXPECTED（55/0/27 行/40,069,546,585 B），detect_phase 整组吻合才切换；acceptance.phase/state 自动生成；补传后用 --verify-uploads 核 dst 字节。",
+  "tags": [
+   "oss_inventory",
+   "acceptance",
+   "p1",
+   "exit-code"
+  ],
+  "verified": {
+   "date": "2026-11-17",
+   "how": "55 个稀疏文件搭 P1 镜像跑脚本；另跑 verify_upload_rows 正负例",
+   "result": "P1 镜像 55/0/27 EXIT 0、phase=p1；缺 27 个副本身 EXIT 1"
+  }
+ },
+ {
+  "date": "2026-11-17",
+  "error_message": "verify-media 对非视频/损坏成品探不到时长时仍打印 PASS 并返回 0。",
+  "root_cause": "_cmd_verify_media 把 duration None 当作可接受状态。",
+  "fix": "默认输出 UNKNOWN 并返回 1；新增 --allow-unknown-duration 显式放行；README/usage 同步。",
+  "tags": [
+   "oss_ingest",
+   "verify-media",
+   "false-positive",
+   "review"
+  ],
+  "verified": {
+   "date": "2026-11-17",
+   "how": "selftest 新增 2 项并全量跑",
+   "result": "无时长 EXIT 1；加标志 EXIT 0；310 项全过"
+  }
+ },
+ {
+  "date": "2026-11-17",
+  "error_message": "只有裁尾段的配置对着空 OSS 根 audit 仍打印“结论：PASS”，看起来像补传已完成。",
+  "root_cause": "audit 的 missing 只统计非裁尾段，PASS 文案没有说明裁尾副本不在检查范围。",
+  "fix": "有裁尾时 PASS 改为“清单完成：…… N 段裁尾副本不在本次检查内”；P1 落盘用 build_oss_inventory.py --verify-uploads。",
+  "tags": [
+   "oss_ingest",
+   "audit",
+   "trim",
+   "semantics"
+  ],
+  "verified": {
+   "date": "2026-11-17",
+   "how": "空根 + 09-30 快手（2 裁尾）实跑；--verify-uploads 跑 P1 镜像",
+   "result": "文案带范围说明；落盘缺 27 → EXIT 1"
+  }
+ },
+ {
+  "date": "2026-11-17",
+  "error_message": "显式 --oss-root 指向不存在路径时 audit 只报全量缺失，没有“根不存在/检查挂载”的提示。",
+  "root_cause": "resolve_oss_root 对显式路径不校验存在性（strict 只作用于自动候选）。",
+  "fix": "strict 模式下显式路径不是目录即抛 OssIngestError；check-env 继续用 strict=False。",
+  "tags": [
+   "oss_ingest",
+   "root",
+   "error-message",
+   "review"
+  ],
+  "verified": {
+   "date": "2026-11-17",
+   "how": "python3 -m livepipe oss audit 10-04... --oss-root /tmp/NO-SUCH-OSS",
+   "result": "打印“显式 OSS 根不存在”，EXIT 1；自检 310 全过"
+  }
+ },
+ {
+  "date": "2026-11-17",
+  "error_message": "配置加载失败走 JSONC 兜底时，清单里的段名从自定义名（如“开场”）静默变成 seg1/seg2。",
+  "root_cause": "_fallback_segments 只读 input.video/videos/start/duration，忽略 input.segment_names。",
+  "fix": "兜底读取 segment_names；长度与展开段数不符才退回 segN。",
+  "tags": [
+   "oss_ingest",
+   "manifest",
+   "fallback",
+   "segment-names",
+   "review"
+  ],
+  "verified": {
+   "date": "2026-11-17",
+   "how": "selftest_manifest 的 JSONC 兜底用例加 segment_names",
+   "result": "seg 字段保留“开场”；310 项全过"
+  }
+ },
+ {
+  "date": "2026-11-18",
+  "error_message": "P1 收尾的 SHA256 抽样命令报 TypeError: 'DictReader' object is not subscriptable，2 个整段样本全部漏选，只验了 2 个裁尾。",
+  "root_cause": "临时脚本把 csv.DictReader 当 list 直接下标 rows['kind']；DictReader 只能迭代。",
+  "fix": "改 list(csv.DictReader(...)) 后再筛选整段；重跑整段 SHA256（/tmp/p1-sha256-full.log）。",
+  "tags": [
+   "oss",
+   "p1",
+   "sha256",
+   "csv",
+   "ad-hoc-script"
+  ],
+  "verified": {
+   "date": "2026-11-18",
+   "how": "重跑整段 SHA256 双向比对",
+   "result": "seg1/seg3 均 MATCH，各约 259s"
+  }
+ },
+ {
+  "date": "2026-11-18",
+  "error_message": "P1 收尾复核执行 p1_upload.py --verify-only，把 p1-upload-report.json 覆盖成 27 条 present，29 条逐条上传耗时/速度证据丢失。",
+  "root_cause": "--verify-only 与正式上传共用同一个默认 --report 路径（p1-upload-report.json），核对结果直接覆盖上传报告。",
+  "fix": "--report 默认改为 None：verify-only 未显式指定时写 p1-verify-report.json，正式上传仍写 p1-upload-report.json；上传报告按 29 行 verify 快照 + /tmp/p1-upload.log 逐条重建（started_at 无法恢复记 null，标 reconstructed）。",
+  "tags": [
+   "oss",
+   "p1",
+   "uploader",
+   "report",
+   "data-loss"
+  ],
+  "verified": {
+   "date": "2026-11-18",
+   "how": "重跑 --verify-only 后 md5sum -c 上传报告未变；两份报告并存（29 条上传 / 27 条核对）",
+   "result": "上传报告 md5 OK，verify 写独立文件"
+  }
+ },
+ {
+  "date": "2026-11-18",
+  "error_message": "P2 结果同步首批 3 个文件失败：os.replace(.part → 正式名) 报 Errno 2 No such file or directory；goofys 日志为 S3 NoSuchKey / RenameOp ENOENT。失败集中在 all_users_正面_3张以上/+1八重樱-3/。",
+  "root_cause": "goofys 的 rename 实现对目标路径含 '+' 的目录会 404（源 .part key 找不到）；直接写正式名正常。",
+  "fix": "scripts/oss_sync.py 结果文件改为直接写正式名（结果文件小、失败可重跑），不再依赖 rename；上传前清理旧 .part；selftest_oss_sync.py 增加含 '+' 目录用例（30 项）。",
+  "tags": [
+   "oss",
+   "p2",
+   "sync",
+   "goofys",
+   "rename",
+   "plus-sign"
+  ],
+  "verified": {
+   "date": "2026-11-18",
+   "how": "真实任务 10-04 视频号 664 文件同步后续传 442 个 0 失败；--verify-only 664/664、--sha256 0 不一致；重跑 0 上传 / 664 跳过",
+   "result": "同步与复验全绿"
+  }
+ },
+ {
+  "date": "2026-11-19",
+  "error_message": "SSH/本地队列回传时，output.dir 为绝对路径（外置盘 /run/media/.../out/<场次>/<平台>）的任务落到 out/<任务名>/<平台>/，与事件树 out/<场次>/<平台>/ 不一致；P2 回填需 LEGACY_DAYS 硬编码映射，且抖音/快手任务名目录未被覆盖。",
+  "root_cause": "batch_remote.py / batch_local.py 的 local_target() 只对相对 out/... 走事件树；绝对路径分支退化为「任务名/末级目录」，没有利用路径里的 /out/ 后缀。",
+  "fix": "两个脚本的 local_target() 增加 after_out()：绝对路径（以及无 output.dir 时的远程产物路径）取最后一个 /out/ 之后的部分，落到 <local_out_root>/<场次>/<平台>。已把 6 个任务名目录（09-30 抖音/视频号、10-01 视频号、10-03 抖音/视频号、10-06 视频号）移入 out/2026-0930-1006全球车的中国路/<天>/<平台>，并同步 state 的 local_out。",
+  "tags": [
+   "batch_remote",
+   "batch_local",
+   "local_target",
+   "output-dir",
+   "event-tree",
+   "path-layout"
+  ],
+  "verified": {
+   "date": "2026-11-19",
+   "how": "verify_remote.py 重新解析 3 个远程队列并逐文件比大小；本地 state 的 out_dir vs local_out 同样比对",
+   "result": "SSH 9 任务（除未跑的 10-01 快手）与本地批次 8 任务全部 0 缺 0 异"
+  }
+ },
+ {
+  "date": "2026-11-19",
+  "error_message": "P1 裁尾副本（42.08GB / 38 对象）和 P2 回填结果（85.08GB / 406,616 对象）被写到桶根前缀 奇瑞汽车/直播看管/…；项目实际 OSS 根是 web/1/奇瑞汽车/直播看管/，导致 22 份配置的 OSS 路径、P3/P4 默认落点全部读不到正确位置。",
+  "root_cause": "历史做法是在 ~/oss-bucket 上 bind-mount 桶内 web/1 子树，脚本和文档按 ~/oss-bucket/奇瑞汽车/... 写；后来 goofys 直接挂到 ~/oss-bucket（桶根），路径语义变成桶根，P1/P2 期间无人发现，写到了同名的错误前缀。",
+  "fix": "新增 scripts/oss_relocate_prefix.py：服务端 CopyObject（实测 3GB 秒级；本桶 upload_part_copy 会 60s 超时，不要用）把两个前缀复制到 web/1 下，源保留待复核；21 份配置 27 个 _live 路径改指 web/1；p2_backfill/oss_download/build_oss_inventory/p4_cleanup/oss_ingest 默认根全部改成 web/1；P2 state 的 148 个 dst 同步改指新根（备份 state.json.bak-20261119-prefix）。livepipe check 22/22 通过。",
+  "tags": [
+   "oss",
+   "goofs",
+   "path-prefix",
+   "web/1",
+   "p1",
+   "p2",
+   "relocate",
+   "copy-object",
+   "multipart-copy"
+  ],
+  "verified": {
+   "date": "2026-11-19",
+   "how": "oss_relocate_prefix.py --verify-only：直播录屏 38/38 对象、42,081,575,164 B、0 缺失；结果前缀复制完成后同法核对；livepipe check 22 份配置 rc=0。"
+  }
+ },
+ {
+  "date": "2026-11-19",
+  "error_message": "oss_download.py baidu 模式让 bypy 直接把 1.28GB 的录屏下载到 goofys 挂载点，第二块起 HTTP 206 反复重试（Maximum retries reached），最终只在正式名下留下 20,971,520 B（正好一个 bypy 分块）的截断 mp4，ffprobe 报 moov atom not found。",
+  "root_cause": "bypy 1.8.9 的下载器按 dl_chunk_size=20MB 分块，每块单独开文件：offset>0 时用 'r+b' + seek 写。goofys 对这种「重新 open + 随机偏移写」的大文件不可靠，第一块写完后后续 Range 请求全部失败。P3 文档早先只验证过 bypy → 本地暂存 → cp 到 OSS，没验证过 bypy 直写挂载点。",
+  "fix": "scripts/oss_download.py 的 baidu 模式去掉本地暂存：bypy 只用来授权与列目录（_walk_proceed_remote_dir），文件内容用 PCS 下载接口（const.DPcsUrl+'file'，带 access_token）发一个 Range: bytes=offset-(size-1) 请求，requests stream=True 顺序写 <final>.part（一次 open、顺序 write，与 cp 相同的写模式），成功后 finalize_part 校验字节/时长、改名并写 manifest；失败保留 .part，--resume 从 .part 字节数续传。离线自检 scripts/selftest_oss_download.py 扩到 30 项（直写/非视频/中途断流留 .part/resume/dry-run）。",
+  "tags": [
+   "oss",
+   "goofs",
+   "bypy",
+   "baidu",
+   "streaming",
+   "range",
+   "part",
+   "resume",
+   "p3"
+  ],
+  "verified": {
+   "date": "2026-11-19",
+   "how": "真实直写 14.24GB：/直播录屏/奇瑞探秘局 6 个原件 → OSS 奇瑞探秘局/{10.24,10.25}（10.25 两段 733s、10.24 四段 1573s），字节与本地 MyDisk 原件逐一相同（合计 14,235,937,800 B），manifest 时长 3462.14/2696.94/4496.31/1790.92/4592.85/2292.96s；3 个裁尾副本 cp → .part → ingest 成功（3,136,808,210 B）；10-24/10-25 配置 input.videos 改指 OSS 后 livepipe check 均 rc=0。离线自检 32/32。"
+  }
+ },
+ {
+  "date": "2026-11-19",
+  "error_message": "把 livepipe 的 output.dir 指到 OSS（goofs 挂载）后，parse 的断点续跑在 rows.jsonl 上直接崩：OSError [Errno 95] Operation not supported（open('a')）。",
+  "root_cause": "goofs 不支持 FUSE append 模式（'a'）。livepipe 正常抽行用 'w' + 每帧 flush 是支持的（实测 60 次 flush/3.9MB 共 0.39s，且 flush 后外部 stat 能看到新大小），只有续跑分支的 open('a') 不支持。",
+  "fix": "livepipe/parsing/cli/run.py：续跑时先尝试 open('a')；OSError 则改 open('w')，把 load_rows 读回的已有行重写一遍再继续写新行。这样 rows.jsonl 可以直接落 OSS，续跑语义不变。实测 20s 切片（输出到 OSS 探针目录）：panels.json / rows.jsonl / frames/*.jpg / comments.jsonl / summary.json 全部写成功，11 条评论、rc=0；探针目录已删除。",
+  "tags": [
+   "oss",
+   "goofs",
+   "fuse",
+   "append",
+   "eopnotsupp",
+   "rows.jsonl",
+   "resume",
+   "output",
+   "livepipe"
+  ],
+  "verified": {
+   "date": "2026-11-19",
+   "how": "20s 切片直写 OSS 全链 rc=0；goofs open('a') 复现 ENOTSUP；output/collect 配置切到 直播产生结果 后 livepipe check 2/2 rc=0。"
+  }
+ },
+ {
+  "date": "2026-11-19",
+  "error_message": "goofs 挂载突然掉线：/home/puyu/oss-bucket 下所有路径（直播录屏/奇瑞探秘局、素材/out/wechat_emoji）返回 ENOTCONN（Transport endpoint is not connected）；此时 livepipe check 会读不到视频/表情表。",
+  "root_cause": "goofs 进程已退出（mount 表里仍留着 fuse 条目，属于失效挂载）。历史上 goofs 以 -f 跑在终端会话里，未用 systemd 托管，终端断开/异常就会掉。另外 nautilus（PID 183305）打开了挂载点内的文件，普通 fusermount3 -u 报 Device or resource busy。",
+  "fix": "先 fusermount3 -uz /home/puyu/oss-bucket 懒卸载（绕过 nautilus 的占用），再 nohup setsid /home/puyu/goofys -f -o allow_other --endpoint http://oss-cn-beijing.aliyuncs.com --subdomain static-cantotimes-com /home/puyu/oss-bucket 重挂（日志 /tmp/goofys_remount.log）。1s 后 stat 可用；wechat-emoji.json 100,815 B 与本地一致，表情表 109 模板加载正常，两份探秘局配置 check 2/2 rc=0。",
+  "tags": [
+   "goofs",
+   "fuse",
+   "enotconn",
+   "remount",
+   "nautilus",
+   "systemd",
+   "ops"
+  ],
+  "verified": {
+   "date": "2026-11-19",
+   "how": "重挂后 stat 素材/录屏目录、load_emoji_gallery（109 模板）、livepipe check 10-24/10-25 均 rc=0。"
+  }
+ },
+ {
+  "date": "2026-11-23",
+  "error_message": "队列 2「10-20上午奇瑞创新大会_视频号奇瑞汽车」（800×1280 紧凑版式）跑满 4h29m，最后一步 collect 返回 1：「[collect][error] seg1 下找不到导出目录（期望 <段目录>/<平台>/all_users_正面_1张以上/manifest.json）—— 先把 export 步跑完」；parse/filter/qualify/export 实际全部成功（2276 条评论 → 78 个账号 / 1045 张图，export 用时 4942s）。",
+  "root_cause": "新版式档案名 wechat_compact（10-20上午奇瑞创新大会_视频号奇瑞汽车.json 的 platforms key 与面板 platform）没有登记进 PLATFORM_CN：export 的 platform_dir() 原样透传档案名，段级导出目录建成 seg1/wechat_compact/all_users_正面_1张以上/；而配置 collect.platform_dir=\"视频号\"，collect._stage_dirs() 只 glob seg1/视频号/all_users_正面_1张以上/ ⇒ 找不到目录直接中止。与 2026-11-15 kuaishou_large 漏登记是同一类问题。",
+  "fix": "三处平台名映射补 wechat_compact→视频号：tools/export_user_images/common.py、tools/verify_run/common.py 的 PLATFORM_CN，以及 tools/list_match/common.py 的 PLATFORM_LABELS；export_user_images selftest 加 1 条断言（selftest 58/36/118 项全过）。work2 上同步这 4 个文件后，把已导出的 seg1/wechat_compact/all_users_正面_1张以上 用 cp -a 复制成 seg1/视频号/all_users_正面_1张以上（goofys 上目录 mv 报 Argument list too long，逐条 mv 被权限分类器拦），再 run <json> --only collect 重建交付树：78 账号 / 1045 张图，manifest.platform_dir=视频号；livepipe verify 0 错误 / 1 警告（未装 ffprobe）。旧目录 seg1/wechat_compact 仍在 OSS，待清理。",
+  "tags": [
+   "collect",
+   "PLATFORM_CN",
+   "wechat_compact",
+   "平台名",
+   "档案名",
+   "export",
+   "verify",
+   "goofys",
+   "batch"
+  ],
+  "verified": {
+   "date": "2026-11-23",
+   "how": "work2 --only collect rc=0：交付树 78 账号 / 1045 图，README 平台=视频号，manifest.platform_dir=视频号；livepipe verify 0 错误 1 警告；三份 selftest 全过。"
+  }
+ },
+ {
+  "date": "2026-11-23",
+  "error_message": "livepipe 配置校验时 OSError: [Errno 107] Transport endpoint is not connected，路径都在 ~/oss-bucket/web/1/...；即使 livepipe.config.load(check_videos=False) 也抛错，18 份新配置全部无法加载。",
+  "root_cause": "goofys 进程已退出，但 FUSE 挂载点仍残留为 ENOTCONN；config/paths.py 的 _expand_videos 在 check=False 时仍会调 Path.is_dir()，stat 抛 OSError（不是 FileNotFoundError，没有被兜住）。",
+  "fix": "恢复挂载：fusermount3 -uz ~/oss-bucket，然后 setsid nohup ~/goofys -f -o allow_other --endpoint http://oss-cn-beijing.aliyuncs.com --subdomain static-cantotimes-com ~/oss-bucket &。挂载恢复后 18 份配置全部正常加载；另外可用临时目录替换 ~/oss-bucket/ 前缀做纯结构校验。",
+  "tags": [
+   "goofys",
+   "oss",
+   "mount",
+   "enotconn",
+   "config",
+   "load",
+   "fuse"
+  ],
+  "verified": {
+   "date": "2026-11-23",
+   "how": "fusermount3 -uz + goofys 重挂后 ls 直播录屏/ 正常；18 份 10-2{2,3,4} 配置 livepipe.config.load(check_videos=False) 全过，段数=面板数。"
+  }
+ },
+ {
+  "date": "2026-11-25",
+  "error_message": "内部账号清单拆出来的场次名带日期前缀（`5910瑞虎9长测`），9.14/9.22 的 `9.5 风云A9L…` 被截成 `5 风云A9L…`；另外运行配置映射几乎全部报「无同日期+同平台配置」。",
+  "root_cause": "1) `clean_name()` 会把行首 `9.` 当成名单序号剥掉，标题 `9.5-9.10 瑞虎9长测` 变成 `5-9.10 …`；2) `旧配置json/` 在仓库根，脚本按 `撞库名单/旧配置json/` 找，旧配置全没进索引；3) 表头账号名（奇瑞汽车）与配置目录账号（无账号子目录）比较时相似度为 0，事件词用 2-gram 又缺区分度。",
+  "fix": "标题/表头改用不剥序号的 `norm()`；配置目录改成 `REPO/'旧配置json'`；匹配分改 账号相似度(≥0.6 才计) + 配置文件名账号命中 + 3-gram 场次词 + 上/下午，阈值 1.5，宁可 null 不硬配；10-20 央视块按 `无需录屏` 强制 null。",
+  "tags": [
+   "xlsx",
+   "账号清单",
+   "撞库",
+   "配置映射",
+   "livepipe"
+  ]
+ },
+ {
+  "date": "2026-11-25",
+  "error_message": "11.17-11.19 拆分时 `小刘`/`时仪` 被当成普通昵称：11.18/11.19 的「时仪」混进了小刘名单（抖音 21 人），两个渠道没有区分；11.17 的补充视频号块还把 C 列的「福欣欣」误认成渠道标签。",
+  "root_cause": "块边界只认下一个表头行/标记行，渠道标签行（A 列短名字、下一行才是表头）不在终止条件里；渠道识别又按块内首列找，C 列单独成块时把上方昵称当成了渠道名。",
+  "fix": "新增 looks_like_channel / _channel_break：只在 A 列、长度≤6、非表头时间小标题、且下一行是平台表头时识别为渠道；块在其处结束，下一块继承该渠道；渠道名写进 slug（…_小刘 / …_时仪）和 manifest/映射配置的 channel 字段。",
+  "tags": [
+   "xlsx",
+   "账号清单",
+   "渠道",
+   "块切分",
+   "撞库"
+  ]
+ },
+ {
+  "date": "2026-11-26",
+  "error_message": "scripts/oss_download.py baidu --resume 对 10.22 的未完成文件全部报 `[Errno 95] Operation not supported`（.part 保留），已完成的文件则正常跳过；同一挂载点上 dd 新建 1MB 文件正常。",
+  "root_cause": "goofys 0.24 只能『新建对象 + 顺序写』，对已存在的文件再写（open r+b / a+b、seek 后 write）返回 EOPNOTSUPP；--resume 走的正是 r+b 续写，所以上次中断留下的 3GB 级 .part 一开写就失败。",
+  "fix": "_baidu_stream 捕获 EOPNOTSUPP/ENOTSUP/EINVAL：遇到已有 .part 续写被拒时，删除该半成品并从 0 重下当前文件（只损失一个文件的进度），不再整批中断；用 stub 流在真实 goofys 挂载点验证 fallback 成功。",
+  "tags": [
+   "goofys",
+   "oss_download",
+   "baidu",
+   "断点续传",
+   "EOPNOTSUPP"
+  ]
+ },
+ {
+  "date": "2026-11-26",
+  "error_message": "队列3「10-20上午奇瑞创新大会_抖音奇瑞集团」重跑在 collect 步失败：FileNotFoundError: …/2026-10-20奇瑞全球创新大会/上午/抖音/奇瑞集团/all_users_正面_3张以上/正面账号.txt（rc=1，exec_host=59.110.26.127）",
+  "root_cause": "collect.py 在 dst_root 非空时先 shutil.rmtree，之后没有重建目录；该场次零合格用户，逐账号循环不执行，最后写 正面账号.txt / manifest.json / README.md 时父目录不存在。",
+  "fix": "rmtree 之后补 dst_root.mkdir(parents=True, exist_ok=True)（本地已改并通过 py_compile）。六台服务器 /root/LiveMonitorMockScale 副本仍是旧版 md5 9fb8bacc…，尚未同步。",
+  "tags": [
+   "livepipe",
+   "collect",
+   "零合格用户",
+   "FileNotFoundError",
+   "队列3"
+  ]
+ },
+ {
+  "date": "2026-11-30",
+  "error_message": "审图原型补图弹窗点「提交补图任务」无反应：任务未创建、审计为 0、图片数不变。",
+  "root_cause": "document click 代理先判断 data-account/data-list/data-status 等筛选属性；提交按钮自带 data-account 上下文，被筛选分支提前 return，永远走不到 data-action=submit-supplement。",
+  "fix": "先取 el.dataset.action；只有无 action 时才走筛选分支，有 action 时直接按动作分发。复测补图任务 queued→done、新增 2 张、审计 +2。",
+  "tags": [
+   "prototype",
+   "event-delegation",
+   "supplement",
+   "审图台"
+  ]
+ },
+ {
+  "date": "2026-11-30",
+  "error_message": "补图结果删除真图后假图全部消失：吴离-9 真5/假3，删 3 张真图后变成 真2/假0，trimmed=3。",
+  "root_cause": "deleteRealResult 用 fakes.slice(-need) 移除超限假图；need=0 时 slice(-0) 等于 slice(0)，返回全部假图并把它们全标 trimmed。",
+  "fix": "只有 need > 0 时才 slice(-need)；复测删 3 张真图 → 真2/假2/trimmed0，假≤真。",
+  "tags": [
+   "prototype",
+   "result",
+   "real-delete",
+   "slice"
+  ]
+ },
+ {
+  "date": "2026-11-30",
+  "error_message": "补图结果点图片不能放大，左右也不能切图（结果图打开的是独立小弹窗，没有灯箱的缩放/上一张/下一张）。",
+  "root_cause": "result-open 调用 openResultModal 只渲染单张图的 modal；未复用全局 viewer，byId 也查不到 result:* 项。",
+  "fix": "结果图改走全局灯箱：byId 支持 result:*（resultAccountOf 解析账号）；viewerList=当前账号 resultAllItems（真图+假图+补位）；点图片/按钮切换 viewerZoom；←→ 与导航按钮在当前账号内切图；灯箱内补上结果动作（假图通过/不通过、真图删除），不通过/删除后自动切到下一张。CDP 实测 8 张、放大、左右、键盘 P 通过均正常。",
+  "tags": [
+   "prototype",
+   "result",
+   "viewer",
+   "zoom",
+   "prev-next"
+  ]
+ },
+ {
+  "date": "2026-11-30",
+  "error_message": "审图服务请求随机 500：sqlite3.ProgrammingError: SQLite objects created in a thread can only be used in that same thread（依赖生成器在线程池的进入/退出线程不同）。",
+  "root_cause": "FastAPI 同步生成器依赖 get_conn 的创建与关闭可能落在不同线程；sqlite3 默认 check_same_thread=True。",
+  "fix": "review_service/db.py 连接改为 check_same_thread=False（每请求独立连接，不做跨线程并发使用）；重启后登录、列表、审计恢复。",
+  "tags": [
+   "review_service",
+   "sqlite",
+   "fastapi",
+   "thread"
+  ]
+ },
+ {
+  "date": "2026-11-30",
+  "error_message": "首屏 60 张缩略图并发时接口报 sqlite3.OperationalError: database is locked，随后登录也 401。",
+  "root_cause": "actor_from_request 每个请求都 UPDATE sessions.last_seen_at，60 个图片请求同时抢 SQLite 单写锁；依赖失败后会话读不到。",
+  "fix": "移除每请求 last_seen 写入（只在登录时写）；连接 busy_timeout=5000；缩略图请求只读。重测 60 张并发正常。",
+  "tags": [
+   "review_service",
+   "sqlite",
+   "lock",
+   "thumbnail"
+  ]
+ },
+ {
+  "date": "2026-11-30",
+  "error_message": "前端切换场次后 tab 计数全变 0；灯箱在第一张按通过后不切下一张。",
+  "root_cause": "data-ws 处理只把 {session,platform} 写进 S.ws，丢掉 workspaces 里的计数；reviewOne 用 if(S.viewer) 判断，索引 0 为假值。",
+  "fix": "新增 setWs() 从 workspaces 找完整对象；判断改为 S.viewer!==null；CDP 复测 tab 8,225/7,434 与 1/60→2/60 正常。",
+  "tags": [
+   "review_service",
+   "frontend",
+   "viewer",
+   "state"
+  ]
+ },
+ {
+  "date": "2026-11-30",
+  "error_message": "补图结果：未出片的补位假图仍显示“通过”，passAllFakes/灯箱 P/后端 pass_result 均可把无文件假图置通过并计入导出。",
+  "root_cause": "前端只按 status==='pending' 显示通过；后端 pass_result 只校验 type/status，不校验 file_rel 或文件是否存在；produced/missing 统计把 rejected 文件也算已出片。",
+  "fix": "_result_item 增加 file_ready（fake 需 file_rel 且文件真实存在，否则不给 thumb/full_url）；pass_result 校验 _safe_rel_file 并返回 409 file_missing；前端通过/全部通过/灯箱 P 仅作用于 file_ready 项，无文件项显示“待出片 · 不可通过”；produced_fake 改为仅统计 pending/pass 且文件存在的假图。",
+  "tags": [
+   "review_service",
+   "supplement",
+   "results",
+   "honesty",
+   "pass"
+  ]
+ },
+ {
+  "date": "2026-11-30",
+  "error_message": "补图结果：转人工账号点“恢复自动补”后立刻变成已完成，目标假图仍缺一张且没有任何补齐入口。",
+  "root_cause": "recover_manual 只清 manual/auto_failures；_account_dict 的 state 只看 pending==0，忽略 fake_total < min(fake_target, real_total) 的缺口。",
+  "fix": "recover_manual 按缺口补 pending 占位（待出片）并计入 auto_refilled_count；_account_dict 增加 reachable_target/gap/produced_fake/pending_unproduced，state 在 gap>0 时不再是 done；结果页账号树/详情显示待出片与缺口，恢复提示补位张数。",
+  "tags": [
+   "review_service",
+   "supplement",
+   "recover",
+   "state",
+   "results"
+  ]
+ },
+ {
+  "date": "2026-11-30",
+  "error_message": "完成页：dataset-only 工作区显示“未满足：当前工作区没有交付图”和“全部已审 否”，与训练卡矛盾且挡住工作区完成/build。",
+  "root_cause": "_completion_checklist 无条件把 delivery.total==0 加入 no_delivery，且 delivery.ok 要求 total>0。",
+  "fix": "识别 dataset_only（delivery/marker 均为 0 且 dataset>0）；delivery/marker 标 applicable=false 且 ok=true，不再追加 no_delivery，返回 dataset_only；前端该工作区把交付/撞库显示为“不适用”，全部已审按训练卡判断。",
+  "tags": [
+   "review_service",
+   "complete",
+   "dataset",
+   "gate",
+   "frontend"
+  ]
+ },
+ {
+  "date": "2026-11-30",
+  "error_message": "补图计划：审图员看到可点击的“执行补图”，confirm 后弹通用 403。",
+  "root_cause": "run 按钮未按角色渲染，后端 run 接口 require_admin；confirm 文案对所有角色都承诺会返回命令。",
+  "fix": "renderSupPlan 按 S.me.role 渲染：审图员按钮禁用并显示“管理员执行”+提示，openSupRunConfirm 先校验管理员并提示切换登录；管理员保持原 blocked/queued/done 行为。",
+  "tags": [
+   "review_service",
+   "supplement",
+   "rbac",
+   "frontend"
+  ]
+ },
+ {
+  "date": "2026-11-30",
+  "error_message": "同一场次+平台在旧补图计划执行完成后再次生成计划并回调 done，结果页显示 done 但所有账号 0 真图 0 假图，results_created=0。",
+  "root_cause": "supplement_results.result_id 是 PRIMARY KEY，但 real/fake 的 id 不含 plan_id；新计划的真实图 INSERT OR IGNORE 全部撞上旧计划同名主键被静默丢弃，real_total 统计为 0，假≤真上限把补图压成 0。",
+  "fix": "result_id 统一为 {plan_id}:result:real:{item_id} / fake:{sha1(file_rel)} / fake:refill:{token}；ensure_schema 幂等迁移旧行并同步 refill_of；job_callback done 时若计划 real_total>0 却展开 0 行返回 409 no_results，不再 done+空页。",
+  "tags": [
+   "review_service",
+   "supplement",
+   "sqlite",
+   "primary-key",
+   "plan-scope"
+  ]
+ },
+ {
+  "date": "2026-11-30",
+  "error_message": "带旧格式 supplement_results 行的数据库启动 python -m review_service 直接 Application startup failed：TypeError: tuple indices must be integers or slices, not str。",
+  "root_cause": "db.init_db() 用普通 sqlite3.connect（无 row_factory）调用 ensure_schema → _migrate_result_ids 按 row['result_id'] 列名取值；空库因 SELECT 无行不触发，测试 fixture 又手动设了 sqlite3.Row，故单测未覆盖。",
+  "fix": "init_db 设置 conn.row_factory = sqlite3.Row；_migrate_result_ids 改为位置索引 row[0..5] 不依赖 row_factory；新增 test_ensure_schema_migrates_on_plain_tuple_connection，并用真实旧库启动验证迁移成功。",
+  "tags": [
+   "review_service",
+   "sqlite",
+   "row_factory",
+   "startup",
+   "migration"
+  ]
+ },
+ {
+  "date": "2026-12-01",
+  "error_message": "审图台里 2026-10-21 创新大会·视频号 只有交付 64 张 / 13 账号；用户指出「按帐户分没有，oss跑出来的结果没有这么少」。OSS 结果树同场次是 视频号 127 张（奇瑞QQ 64 / 奇瑞汽车 31 / 风云新能源 23，共 23 账号）+ 抖音 1,286 张。",
+  "root_cause": "review_service 默认 REVIEW_OUT_ROOT=<repo>/out，只索引本地历史副本（交付 17,176 / 撞库 14,875）；OSS 直播产生结果 全量（交付 101,997 / 撞库 30,226，75 个工作区）没进库。交付审图页是分页平铺列表，没有按账号/子账号分组。",
+  "fix": "索引根改为 auto：默认读 OSS 结果树（REVIEW_OSS_RESULTS_ROOT），goofys 不可读时退回本机 out；items 新增 sub_account（<平台>/<子账号>/all_users_… 布局）；/api/accounts 返回子账号与已审/待审计数；交付/撞库审图页左侧账号树按子账号分组、可搜索/筛选；总览卡片显示账号数。pytest 78 passed，1440 宽浏览器实测 3 个子账号分组与账号过滤。",
+  "tags": [
+   "review_service",
+   "oss",
+   "indexer",
+   "account_grouping",
+   "sub_account"
+  ]
+ },
+ {
+  "date": "2026-12-01",
+  "error_message": "ls ~/oss-bucket/... 报 Transport endpoint is not connected (errno 107)；goofys-oss.service 每 10 秒重启一次并失败，restart counter 已到 8000+。审图台因此退回本机 out/ 索引，用户看到的结果变少。",
+  "root_cause": "goofys 进程退出后 FUSE 挂载点残留成 stale mount；systemd 重启 goofys 时先 stat 挂载点，ENOTCONN 直接 FATAL，所以自动重启永远不会成功。大规模 find/stat 遍历（94 万对象）期间挂载容易断开。",
+  "fix": "fusermount3 -uz ~/oss-bucket 清掉 stale mount，systemd 下一次重启即成功（可 ls 验证）；索引侧整棵跳过 seg*/frames/panels/out 等目录、FUSE 挂载点不逐文件 stat，冷扫描从 4m42s/超时降到热缓存约 30s 且不再拖垮挂载。",
+  "tags": [
+   "goofys",
+   "fuse",
+   "oss",
+   "mount",
+   "systemd",
+   "review_service"
+  ]
+ },
+ {
+  "date": "2026-12-01",
+  "error_message": "审图台重新扫描后 OSS 撞库结果只剩 18,858 张（完整应为 45,101），用户看到的仍是「oss跑出来的结果没有这么少」；服务日志无报错。",
+  "root_cause": "_iter_marker 遍历到 标记图 时会顺带钻进整棵交付账号树（all_users_*，10 万张图），_iter_delivery 也会钻进 撞库结果/标记图；FUSE 上这种交叉遍历把 goofys 压出 ConnectionAbortedError/ENOTCONN。后台扫描重试后挂载处于抖动状态，目录可能返回空列表而不抛错，本次扫描因此只收录 9-22 的标记图、其余场次被标 inactive；start_scan_background 还吞掉异常不留痕迹。",
+  "fix": "交付/撞库遍历各自剪枝：交付跳过 撞库结果/标记图/dataset，撞库跳过 all_users_正面_3张以上/dataset，FUSE 遍历量约减半；scan_all 对比上次 index_counts，单 source 跌破上次 60% 视为挂载抖动，保留旧 active 行并在 index_warning 提示；扫描线程异常 logging.exception。实测重扫 29s：交付 103,639 / 撞库 45,101 恢复。新增 review_service/tests/test_indexer.py 覆盖剪枝与数量骤降保护。",
+  "tags": [
+   "review_service",
+   "indexer",
+   "goofys",
+   "fuse",
+   "oss",
+   "partial-scan",
+   "marker"
+  ]
+ },
+ {
+  "date": "2026-12-01",
+  "error_message": "SPA 内直接跳转 #/review/...?session=...&platform=... 时仍停留在启动时选中的工作区（页面显示成另一个场次）；快速切换页面时偶发 Cannot set properties of null (setting 'innerHTML')。",
+  "root_cause": "hashchange 只重绘，不按 URL 同步 S.ws/S.subAccount；loadOverviewStats 在 await 返回后直接对 $('#overview-stats') 赋值，页面已切走时元素不存在。",
+  "fix": "新增 syncWorkspaceFromHash()：hashchange 时按 session/platform 同步工作区、sub_account 同步帐户，跨工作区才重拉帐户列表；loadOverviewStats 在请求返回后重新取元素并确认仍在 /overview 再写 DOM。",
+  "tags": [
+   "review_service",
+   "frontend",
+   "hash",
+   "spa",
+   "deep-link",
+   "race"
+  ]
+ },
+ {
+  "date": "2026-12-01",
+  "error_message": "审图台时间下拉里同一天出现两次：`10-03` 和 `10.03`（本机 out 用短横线、OSS 用点）。",
+  "root_cause": "time_slot 直接存目录名原文；跨根合并只对 rel_path 做了日期归一，没有归一 time_slot。",
+  "fix": "索引时 `_norm_time_slot()` 把日期段统一成 OSS 写法 `MM.DD`（`10-03`→`10.03`，支持 `11.17/上午` 这类嵌套），重扫后同一天合并；新增索引单测。",
+  "tags": [
+   "review_service",
+   "indexer",
+   "time_slot",
+   "normalization",
+   "oss",
+   "out"
+  ]
+ },
+ {
+  "date": "2026-12-01",
+  "error_message": "训练复核「从场次生成」时，2026-0930-1006全球车的中国路 解析不到 runs；11.10-11.12 的抖音 run 也找不到。",
+  "root_cause": "_resolve_runs 用索引里的 session 直接拼目录：OSS 场次目录带《》（索引 session 去掉了书名号），且多账号场次的 run 在 <平台>/<子账号> 下而不是 <平台>。",
+  "fix": "改为从 items.abs_path 取样本，向上找最近的含 seg*/comments.jsonl 的目录作为 run；同时接受 effective_out_root 与本地 out 两个根。实测 0930/10-23/11.10 都能解析到 run。",
+  "tags": [
+   "review_service",
+   "training",
+   "dataset",
+   "oss",
+   "path",
+   "sub_account"
+  ]
+ },
+ {
+  "date": "2026-12-01",
+  "error_message": "视频路径映射 _map_video 对 /root/oss-bucket/... 调 Path.exists() 抛 PermissionError，生成任务直接 500。",
+  "root_cause": "exists() 在无权限路径上抛 OSError 而不是返回 False。",
+  "fix": "加 _exists() 捕获 OSError；映射失败记为 missing 并让任务 blocked/video_missing。",
+  "tags": [
+   "review_service",
+   "training",
+   "video",
+   "permission",
+   "oserror"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "后台扫描与人工拒绝并发时，已移入不通过库的 delivery/marker 图会被迟到 UPSERT 重新激活，abs_path 指回已不存在的原路径；列表缩略图 404、统计把已移出项重新计入。",
+  "root_cause": "scan_all 先收集整批行、再 UPDATE active=0 并分批 UPSERT；若 reject 在收集后、该批写入前发生，UPSERT 的 DO UPDATE 无条件 active=1/abs_path=excluded 覆盖了库状态。dataset 有 reconcile_moved_items 兜底，delivery/marker 没有。",
+  "fix": "rejects.reconcile_moved_items()：扫描写完后对 status IN (moved,conflict) 的库行恢复 active=0/abs_path=moved_path；放在 _MOVE_LOCK 下；indexer.scan_all 末尾调用，失败写 index_warning；新增 delivery/marker 参数化并发回归测试。",
+  "tags": [
+   "review_service",
+   "indexer",
+   "rejects",
+   "race",
+   "upsert",
+   "manifest"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "JEV 训练复核 state 把 index.jsonl 的 records 原样发给外部 jevmodel.org，含 username 与评论原文。",
+  "root_cause": "_dataset_extra 直接复制 records/roi/split/video_key/frame，未做隐私过滤。",
+  "fix": "只发非敏感聚合：记录数/有昵称数/有冒号数/roi/split/video_key/frame；测试断言 username/content 不出现在 state。",
+  "tags": [
+   "review_service",
+   "jev",
+   "privacy",
+   "dataset",
+   "state"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "若上游把 API key 回显在错误体 code/type 中，jev_decisions.raw_json 会把 key 落库。",
+  "root_cause": "_sanitize_raw 只移除请求 state，未替换 key。",
+  "fix": "_sanitize_raw 将 settings.jev_api_key 替换为 <redacted>；扩展测试覆盖 key 回显。",
+  "tags": [
+   "review_service",
+   "jev",
+   "security",
+   "raw_json",
+   "key"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "JEV 代理打通后上游返回 HTTP 200，但 review_service 决策仍记为 bad_response；批量启动后所有项都显示失败/人工。",
+  "root_cause": "真实 /v1/systemone 把 verdict/quality/escalate 包在 answers 下，而 _parse_response 只认顶层字段；另外 quality.score 是 criteria 索引（6 级 → 0–5），与提示词阈值使用的 2–10/0–10 刻度不一致，直接比较会让 auto_pass 永远不命中、低分项被误判 suggest_reject。",
+  "fix": "_parse_response 兼容 answers/result 包裹并透传 request_id；新增 _normalize_score 按 legend 最大索引把 score 折算到 0–10（无 legend 的旧 mock 不变）；新增真实响应形状与折算的回归测试。实测 /api/jev/decide 返回 ok=true、error_code=''、score=4.2、suggestion=manual。",
+  "tags": [
+   "review_service",
+   "jev",
+   "answers",
+   "score",
+   "legend",
+   "bad_response"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "JEV 地区限制时前端只看到笼统的 upstream_5xx，不知道是代理出口地区不对。",
+  "root_cause": "网关把上游 451 包成 502，body 为 {\"error\":{\"reason\":\"upstream_region_unavailable\",\"upstream\":{\"status\":451}}}；_status_error 只按 HTTP 状态码分类，没有读 body。",
+  "fix": "_status_error 接收 body，新增 _region_unavailable 识别 reason/upstream.status/文本；归类为 region_unavailable，提示检查 JEV_PROXY 出口；新增 502 地区限制回归测试。",
+  "tags": [
+   "review_service",
+   "jev",
+   "proxy",
+   "451",
+   "region",
+   "upstream_5xx"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "JEV 批量改到服务端后台任务后，训练复核（dataset）审图页不再显示 JEV 建议徽标；Playwright 冒烟在 dataset 步骤超时。",
+  "root_cause": "旧的前台串行批量把每个 decision 写进 S.jevCache，dataset 审图页靠这份缓存显示徽标；改成服务端任务后缓存为空，而 loadItems 里的徽标加载被 source!=='dataset' 排除，导致 dataset 从不请求 /api/jev/decisions。",
+  "fix": "去掉 source!=='dataset' 条件，dataset 也调用 loadJevDecisionBadges()/loadJevScope()；服务端任务完成后再从服务端拉取徽标。Playwright 冒烟恢复通过（dataset 3 项启动→审图）。",
+  "tags": [
+   "review_service",
+   "jev",
+   "dataset",
+   "badge",
+   "batch",
+   "frontend"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "切到 JEV 自动模式后，之前影子模式已生成的 512 条 suggest_reject 决策仍没有 reviews 记录，JEV 审图页把它们当成「人工」待审项。",
+  "root_cause": "自动落库只在 decide 新生成/复用决策时执行；切换 auto 前已有的 jev_decisions 没有触发 review 写入，而审图的「人工」队列按 reviews 是否为空统计。",
+  "fix": "新增 jev.backfill_auto_reviews()：启动时若 JEV_MODE=auto 且 meta 未标记，则把每项最新成功决策一次性应用到 reviews（通过/未通过；人工清掉旧 JEV 行；人工审核行跳过）；写 meta=jev_auto_backfill_v1，保证人工 undo 不会在重启时被重新应用。本次实际回填 512 条 reject、0 pass，929 条 manual 留待人工。",
+  "tags": [
+   "review_service",
+   "jev",
+   "auto",
+   "backfill",
+   "reviews",
+   "migration"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "JEV 自动模式下大量成功决策被判为人工（快手 4653 项中 4366 项），人工队列过多；用户要求未判断项直接按未通过处理，不再人工。",
+  "root_cause": "提示词在信息不足时返回 verdict=review，_suggest() 对 review 且分数高于 manual.max_score 的项统一返回 manual；旧决策也没有自动落库，导致人工队列堆积。",
+  "fix": "新增 JEV_MANUAL_POLICY=manual|reject（默认 manual，本机 .env 设 reject）。auto 模式下 _suggest() 与 _apply_auto_review() 把 manual 统一映射为 suggest_reject，复用旧决策也生效；启动时新增 backfill_manual_rejects()（meta jev_manual_reject_v1）把已有最新人工决策一次性回填为未通过，人工审核行跳过。本次回填 4430 条 reject，status 增加 manual_policy/manual_pending，前端文案同步。",
+  "tags": [
+   "review_service",
+   "jev",
+   "auto",
+   "manual-policy",
+   "backfill",
+   "reviews"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "不通过原因下拉没有想要的原因：实际人工不通过主要是绿框跨两条评论、评论文字重复/折行，原选项只有笼统的「绿框不对」。",
+  "root_cause": "交付图 REASONS 只有 duplicate/blurry/not_positive/wrong_account/wrong_box/other；wrong_box 把跨多条评论、框错、没框全、切字、评论重复等不同缺陷混在一起，无法统计和复盘。",
+  "fix": "前端 REASONS.delivery/marker/dataset 增加 box_multi/box_wrong/box_incomplete/box_edge/text_repeat/badge_wrong 细项，保留 wrong_box 为「绿框不对（其他）」；JEV 提示词同步更新为 delivery-v4/marker-v3/dataset-v3，明确绿框只能框目标评论一条、不能跨相邻评论、评论重复/折行异常算 reject。",
+  "tags": [
+   "review_service",
+   "jev",
+   "reject-reason",
+   "prompt",
+   "delivery",
+   "marker"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "JEV 启动页交互太少；「已审项」卡片点击会直接 force 重新调用全部已审项（可能产生大量费用），而用户期望它是把已审项重置为未审；启动/调用中也看不到通过/人工/未通过占比。",
+  "root_cause": "启动页只有未审/已审两个调用卡片，没有结果分布；已审项卡片语义与用户预期相反；进度弹窗只显示 done/total。scope 接口也只返回 pending/reviewed。",
+  "fix": "scope 增加 pass/manual/reject/no_decision 分布；启动页加堆叠比例条+可点击统计卡（URL status 跳筛选）；已审项卡片改为 POST /jev/reset 重置为未审（只删 actor_type='jev' 的 reviews，人工保留），force 重新调用拆成单独按钮；进度弹窗和完成弹窗接入实时/最终分布。",
+  "tags": [
+   "review_service",
+   "jev",
+   "start-page",
+   "distribution",
+   "reset",
+   "ux"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "JEV 调用进度弹窗的「实时结果分布」不随进度变化：任务已处理 130 项，分布仍显示未通过 4,652 / 100%。",
+  "root_cause": "分布取的是当前 scope 的每项最新决策；用户在重置为未审时保留了旧决策，这些旧决策本来就是 reject，任务新写入的决策也仍是 reject，所以分类计数不变。scope 统计也按决策而非审核状态，导致未审 4,410 与未通过 4,652 同时出现。",
+  "fix": "scope 分布改为按 reviews 审核状态统计 pass/manual(未审)/reject，并单独给 no_decision；批量任务表新增 pass_count/manual_count/reject_count，_run_batch 每完成一项按 decision.category 累加，进度弹窗直接显示本批 通过/人工/未通过/失败/未处理，完成弹窗同；启动页仍显示全范围审核状态分布。",
+  "tags": [
+   "review_service",
+   "jev",
+   "batch",
+   "distribution",
+   "progress",
+   "stats"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "JEV 跑完后一个通过也没有：快手当前范围 4,648 项全部未通过，但用户抽看图片认为很多图片本身没有问题。",
+  "root_cause": "JEV 请求的 state 只有元数据，模型看不到图片，无法判断绿框是否框全/框多，统一返回 review；JEV_MANUAL_POLICY=reject 又把 review 落成 reject。因此上游调用成功 ≠ 真的判过图。",
+  "fix": "新增交付图本地确定性校验 POST /api/jev/local_verify：读交付 manifest 的 roi/content，无第二个昵称/冒号（行首冒号忽略）、无相邻重复文字（叠词/纯表情有效）自动 pass；绿框偏高时查 comments.jsonl，只有可拆成两条已知评论才 reject，单条长评论折行不误杀；合并/重复/非正面自动 reject；缺 manifest 保持原状；人工行永不覆盖。启动页新增「本地校验 manifest」卡片（先 dry-run 预览再应用），review 写 actor_type=local，重置已审项同时清 local。实际应用后：快手 4,639 项 通过 4,198 / 未通过 441；抖音 8,225 项 通过 8,037 / 未通过 188；视频号 4,192 项 通过 4,133 / 未通过 59；10-21 视频号 64 项全部通过；四个交付范围均 0 未审。",
+  "tags": [
+   "review_service",
+   "jev",
+   "delivery",
+   "manifest",
+   "local_verify",
+   "false_reject",
+   "stats"
+  ]
+ },
+ {
+  "date": "2026-12-02",
+  "error_message": "JEV 决策卡片出现 verdict=review、score 3.8、noul 0.71、confidence 0.98 的项被自动判未通过；模型实际只是说无法确认（review 概率 0.99），并不是发现了具体缺陷。",
+  "root_cause": "_suggest() 在 verdict=review 时仍会命中 manual.max_score（3.8≤4）判 suggest_reject；JEV_MANUAL_POLICY=reject 又会在 _effective_suggestion/_apply_auto_review 把 review 的人工建议统一改写为 suggest_reject，模型明确要求人看的项被自动拒绝。",
+  "fix": "verdict=review 在 _suggest 中先于低分规则直接返回 manual；_effective_suggestion(suggestion, verdict) 不再把 review 的 manual 映射为 reject（新决策与复用旧决策都生效）；backfill_manual_rejects 跳过 verdict=review。新增/更新回归测试（review+低分、policy=reject 复用、backfill 跳过 review）；pytest review_service/tests 213 passed，前端 JS node --check 通过。",
+  "tags": [
+   "review_service",
+   "jev",
+   "review",
+   "auto",
+   "manual-policy",
+   "suggest",
+   "regression"
+  ]
+ },
+ {
+  "date": "2026-12-03",
+  "error_message": "本地校验自动通过了几张交付图，人工复核判为不通过（6 条 box_edge、2 条 box_wrong）；另有 1 条 content_repeated 被人工改回通过。",
+  "root_cause": "local_verify 只读 manifest 的 roi/content，不看像素。目标评论行处于快手评论区顶部渐隐/入场动画：文字发灰（ROI 内灰度 p95−p10 仅 56–113，正常行约 230），而 ROI 高度与内容都正常，所以被误判通过；content_repeated 则把用户自己重复输入的一句话（如“感应尾门高级脚扫就开”×2）当成两行评论重复。",
+  "fix": "新增 _text_contrast（PIL 灰度 p95−p10，LOCAL_VERIFY_MIN_TEXT_CONTRAST 默认 150，0=关闭）与 text_faded 原因；_repeated_phrase 要求重复片段必须是同一段 comments.jsonl 里的整条已知评论。8 张人工不通过项全部命中（对比度 56–113），误判项恢复通过；新增/更新测试，pytest 215 passed。dry-run 显示 0930 快手范围有 141 条自动通过会被改判（待用户在 UI 应用）。",
+  "tags": [
+   "review_service",
+   "jev",
+   "local_verify",
+   "faded",
+   "contrast",
+   "content_repeated",
+   "delivery"
+  ]
+ },
+ {
+  "date": "2026-12-03",
+  "error_message": "本地代码路由（JEV_LOCAL_SOURCES）单条 decide 首次写入审核时报 TypeError: 'NoneType' object is not subscriptable。",
+  "root_cause": "_apply_local_review 把 reviews 表的行传给了 _joined_review_snapshot，而该函数只接受带 review_status 等别名的 joined 行（来自 items LEFT JOIN reviews）。",
+  "fix": "_apply_local_review 改用 _review_snapshot（reviews 表行专用）；新增 test_decide_uses_local_code_for_local_sources 覆盖通过网络短路、decision 落库与 actor_type=local。",
+  "tags": [
+   "review_service",
+   "jev",
+   "local_verify",
+   "decide",
+   "snapshot",
+   "tests"
+  ]
+ },
+ {
+  "date": "2026-12-03",
+  "error_message": "撞库命中图按 (账号目录, 文件名) 回查交付图做本地校验时，部分命中判为 unknown marker_not_in_delivery，尽管交付 manifest 里有对应条目。",
+  "root_cause": "交付树的实际图片文件缺失但 manifest 仍列出该图（如 0930 快手 后来-29/17.jpg）；原先依赖 items 表里同文件名的交付行，文件没被索引就没有候选。另有约 7% 命中是 render.py 从视频现补的（账号目录与交付树不同），本就没有 manifest。",
+  "fix": "_delivery_index_for 同时建立「账号→交付 manifest 路径」索引；按文件名无候选时改从同账号 manifest 回查 (dir, basename)，并按标记图目录里的日期 10-03→10.03 过滤多日期 manifest。真实 0930：抖音 5929/489/1016、快手 2219/531/579、视频号 3181/239/692（通过/不通过/未知），未知只剩渲染图与确实不在交付树的命中，交人工。",
+  "tags": [
+   "review_service",
+   "jev",
+   "local_verify",
+   "marker",
+   "manifest",
+   "fallback"
+  ]
+ },
+ {
+  "date": "2026-12-03",
+  "error_message": "人工复核把几张本地校验判为“未通过”的图改回通过：10粉丝团张育忠-40/31.jpg（content 6666668666、emoji [666][666][666]）被判 local_verify_text_faded。",
+  "root_cause": "① 纯表情评论的图标本身是灰白/低对比，ROI 灰度 p95−p10 只有 114；② ROI 含画在行上的绿框边框，短评论（3–4 字）时边框亮线占 p95，正常行也会被压到 128–148（内缩 3px 后 160–216），阈值 150 误杀。另有 3 张 lover-3 因同样边框问题被本地判淡出、但 JEV 给了通过。",
+  "fix": "_text_contrast 默认向内裁 3px（去掉绿框边框）；emoji_text 非空且正文无字母/汉字时跳过对比度判断；is_file 的 OSError（goofys 断开）按 file_missing 处理，不再中断整个范围。复核：现有 243 条 local_verify_text_faded 全部仍判不通过；287 条人工审核与本地结论 100% 一致（287 pass）；364 条 JEV 存量结论也全部一致。新增 border-inset 与 emoji 两个回归测试，pytest 227 passed。",
+  "tags": [
+   "review_service",
+   "jev",
+   "local_verify",
+   "text_faded",
+   "contrast",
+   "emoji",
+   "goofys",
+   "marker"
+  ]
+ },
+ {
+  "date": "2026-12-03",
+  "error_message": "撞库不通过原因缺少 wrong_person / should_match；未进交付树的补图全部留人工，0930 撞库仍有约 1.2 万项待审；人工不通过只有 3 条且原因是画框类。",
+  "root_cause": "① 前端 marker 原因表没有 spec 04 的 wrong_person / should_match；② `_manifest_entry_for_marker` 对 kind=miss 直接返回 marker_rendered，交付树里原样复制的未命中图也被放弃；③ 仅直播命中/未命中由 render.py 从 seg 现补，没有 manifest，没有复用段评论记录。",
+  "fix": "REASONS 拆 marker_hit/marker_miss 并新增两个原因；`_manifest_entry_for_marker` 未命中不再提前返回；新增 `_marker_platform_dir`/`_marker_rendered_accounts`/`_marker_rendered_entry`，按 `<账号目录>-<张数>` 与文件序号回查 `seg*/users.jsonl`（或 comments.jsonl）里的 pick_comments 结果；未命中即使画质通过也保持 unknown（marker_miss_needs_human），local_verify 返回 unknown_reasons。真实 0930 应用后：抖音 6358 pass/572 reject/485 miss 待人工，视频号 3526/226/340，快手 94/140/342（其余 unchanged），命中项已无待审。pytest 228 passed。",
+  "tags": [
+   "review_service",
+   "jev",
+   "local_verify",
+   "marker",
+   "rendered",
+   "reason",
+   "should_match",
+   "wrong_person"
+  ]
+ },
+ {
+  "date": "2026-12-03",
+  "error_message": "人工把本地校验判为未通过的 10 条交付图改回通过，全是 local_verify_content_repeated（9）与 content_merged（1）。",
+  "root_cause": "`_repeated_phrase` 只要重复片段是 `comments.jsonl` 里的已知评论就判重复；`_split_into_known_comments` 只要高框正文能拆成两条已知评论就判合并。但有些单条评论本身就把一句话写了两遍（推荐给身边人了都说好推荐给身边人了都说好），或整条长评论恰好包含两个已知句子，于是整段正文本身就是语料里的一条已知评论，却被误判。",
+  "fix": "两个函数都先做整体豁免：去掉空白后的完整 content 若在段语料里（即它本身就是一条已知评论），不再按重复/合并拒绝。重跑 0930 交付+撞库本地校验，131 条旧本地不通过改为通过（交付 67、撞库 64）；13 条未命中图的旧 content_merged 本地拒绝重置为待审；其余拒绝复核后维持。新增回归断言，pytest 228 passed。",
+  "tags": [
+   "review_service",
+   "jev",
+   "local_verify",
+   "content_repeated",
+   "content_merged",
+   "false_positive",
+   "marker",
+   "delivery"
+  ]
+ },
+ {
+  "date": "2026-12-03",
+  "error_message": "审图台场次下拉只有两个场次（0930、10-21），外置盘 out 里的其他场次没有出现。",
+  "root_cause": "review_service/.env 设了 REVIEW_INDEX_SOURCE=local，但 REVIEW_EXTRA_ROOTS 为空，索引只扫仓库 out/（恰好只有这两个场次）。外置盘结果树从未参与索引；另外外置盘根下的隐藏中间目录 .撞库合并 会被现有遍历当成一个场次。",
+  "fix": "在 .env 配置 REVIEW_EXTRA_ROOTS=/run/media/puyu/C0DE6A4BDE6A39B4/out；indexer._prune_walk 跳过 . 开头的隐藏目录。重新 scan 后为 20 个场次 / 50 个工作区（交付 65,695 / 撞库 45,098），不接 OSS。",
+  "tags": [
+   "review_service",
+   "indexer",
+   "extra_roots",
+   "hidden_dir",
+   "session",
+   "local"
+  ]
+ },
+ {
+  "date": "2026-12-03",
+  "error_message": "外置盘场次的补图可复制命令 --source 指向仓库 out/...，路径不存在；执行 expand_produce 会读不到语料。",
+  "root_cause": "supplement.build_commands 只用 settings.out_root 拼 source，但额外根（REVIEW_EXTRA_ROOTS）索引来的场次磁盘根不是 out_root。",
+  "fix": "新增 supplement._item_root()，从 items 的 abs_path 去掉 rel_path 反推每条语料真实根；build_commands 优先用它。9-22 / 1019 现在指向 /run/media/.../out，0930 指向仓库 out/；输出仍在 data/review-service/supplement-runs，无 --yes。",
+  "tags": [
+   "review_service",
+   "supplement",
+   "build_commands",
+   "extra_roots",
+   "path"
+  ]
+ },
+ {
+  "date": "2026-12-03",
+  "error_message": "视频号多条交付图被本地校验判为 local_verify_text_faded，人工逐条改回通过（8pro 7 条、0930 视频号 158 条量级）。",
+  "root_cause": "视频号把最新评论行渲染成半透明灰字，但文字完整可读；本地校验对所有平台统一用 LOCAL_VERIFY_MIN_TEXT_CONTRAST=150（p95−p10），把这类 85–149 的正常行当成淡出/半透明。真正渐隐的行对比度约 32。",
+  "fix": "新增 LOCAL_VERIFY_MIN_TEXT_CONTRAST_WECHAT（默认 60），platform=视频号 时使用；其他平台仍用 150。应用两批视频号复审，265 项改通过，视频号只剩对比度 32 的那张真淡出仍拒绝。新增灰字回归用例，pytest 231 passed。",
+  "tags": [
+   "review_service",
+   "jev",
+   "local_verify",
+   "text_faded",
+   "wechat",
+   "视频号",
+   "false_positive"
+  ]
+ },
+ {
+  "date": "2026-12-03",
+  "error_message": "单条评论含普通标点冒号（眼睛：已经看上了；15.2:1黄金转向比）被本地校验判为 local_verify_content_merged。",
+  "root_cause": "_colon_merges_comment 把任意非行首冒号都当成「昵称+评论」的合并标记，没有区分短框里单条评论的标点冒号。",
+  "fix": "函数增加 height/max_height：高框仍按冒号判合并；短框只有冒号前是长前缀（≥6 非空字符且 ≥4 汉字，即上一条评论+昵称）才判合并。真实短框合并（43/55px、长前缀）仍命中，短框误判清零。新增回归用例，pytest 231 passed。",
+  "tags": [
+   "review_service",
+   "jev",
+   "local_verify",
+   "content_merged",
+   "colon",
+   "false_positive"
+  ]
+ },
+ {
+  "date": "2026-12-03",
+  "error_message": "对扩图输出跑 batch_body 生成正文时，upstream_geom 抛 PermissionError: /root/livepipe_batches/.../seg1/comments.jsonl，正文阶段无法开始。",
+  "root_cause": "交付 manifest 的 segments[].out 写的是跑批机绝对路径；本地语料副本把 segN/ 放在平台目录下，绝对路径不可读且 Path.is_file() 直接抛 PermissionError。扩图输出目录也不在原语料旁，自动找段目录找不到。",
+  "fix": "upstream_geom 对绝对 out 路径加 OSError 保护，并按段名在 source 的父目录里补找 segN/comments.jsonl；batch_body 新增 --geom-source，从原语料重建几何后按扩图 manifest 的 base_from 映射到 扩展N.jpg。真实 0930 单账号验证通过。",
+  "tags": [
+   "mock_scale",
+   "batch_body",
+   "upstream_geom",
+   "permission_error",
+   "supplement",
+   "body"
+  ]
+ },
+ {
+  "date": "2026-12-03",
+  "error_message": "对 batch_produce 产出跑 batch_body 时，--geom-source 匹配不到几何（全部 missing / 无法生成正文），--max-base-reuse 也完全不限同一底图复用。",
+  "root_cause": "batch_produce 的 manifest 没有 base_from，只有绝对 source；batch_body 的 geom 映射与 _base_cap_filter 只认 base_from，把每条产出当成独立底图。",
+  "fix": "_manifest_images/_synthesized_rels 兼容顶层 images[]；--geom-source 在缺 base_from 时把 source 相对 geom 根解析成原图 rel；_base_cap_filter 用 source 参与同底图计数。新增 batch_produce/manifest 回归用例，全量 pytest 244 passed。",
+  "tags": [
+   "mock_scale",
+   "batch_body",
+   "batch_produce",
+   "manifest",
+   "geom",
+   "base_reuse",
+   "supplement",
+   "mock_body"
+  ]
+ },
+ {
+  "date": "2026-12-04",
+  "error_message": "rows.jsonl 行级直出 mock 的示意出图与真实版式不符：交付导出图带绿色标注框；无徽章行名字左侧留空；矩形擦除把气泡框和气泡底色覆盖掉；徽章裁切残缺；正文越出气泡；表情被擦掉。 追加：徽章左侧被裁掉；正文与表情之间留白过大。",
+  "root_cause": "画布用了交付图而不是直播视频抽帧；擦除是整块矩形填充，没有保留气泡底/描边与 emoji；名字固定从 x=86 写；徽章裁切含了名字的抗锯齿边缘；写正文前没有按气泡宽度校验。",
+  "fix": "改用直播视频抽帧（10-04 seg1 实测视频时间 = 流水线 t - 59.2s，抽帧与交付画面平均差 0.8 灰度级）；只对气泡内墨迹按气泡底色做掩码替换；无徽章名字贴气泡左沿，有徽章按目标徽章自然宽度贴完整徽章；保留原 emoji 像素，正文限制在气泡内（缩字号/换短句）；标注框加粗到 3px 并提高嵌入分辨率。产物 data/supplement-estimate/rows-mock-方案.html。 追加：徽章按完整药丸裁切（含左侧菱形，43×22），正文按「气泡右沿/表情起点 − 名字 − 冒号」量出的可用宽度选句（目标利用率 80–100%，实例 92%/97%），句库没有合适宽度时走 LLM 生成候选再量宽。 徽章改按完整药丸裁切（badge_box 只圈到文字，药丸左沿要按颜色/几何向外找，实测 x=33 起），用圆角掩码贴，避免矩形底边和左侧缺角。 徽章位置按 UI 内边距贴回（本版式药丸左沿 x=33，badge_box 的 x=54 只是数字框），右移会整体偏 21px；掩码用整颗药丸外沿，不再内缩 1px。 文字颜色：名字用目标自己图上的量测色（如 大毗花 184,224,243），正文纯白 255；字重不加描边，与同屏行一致。 名字色改用该用户名字墨迹的青色中位数（user_text_color 口径；大毗花 170,221,238，春安Y+V_ 160,214,228）；之前按区域最亮像素取，把白色符号/正文算进去导致名字变白。 绿框口径确认：用户要的是交付图同款的「整条评论」绿框（x 6–589，行带上下各 6px，2px 亮绿），不是徽章框；输出与标注图都按这个画，徽章位标注改用紫色。",
+  "tags": [
+   "supplement",
+   "mock",
+   "rows.jsonl",
+   "抽帧",
+   "气泡",
+   "render",
+   "方案"
+  ]
+ },
+ {
+  "date": "2026-12-04",
+  "error_message": "rows_mock 擦掉交付图的绿色标注框后，部分输出仍残留整行/竖边绿色；有的画面上下沿差 35px，直接按 roi±10 擦不干净。",
+  "root_cause": "green_mask/green_fringe_mask 直接对 uint8 做 R+60，亮像素加法溢出（如 R=220 变 24），把非绿像素误判为绿；框的上下留白随评论行高变化（实测 roi_y2+35），且 2px 绿色噪点会把 top 拉到 230px 之外；只按颜色整条擦还会把促销卡里的绿色图片一起搬进缺口。",
+  "fix": "mask 先 astype(int16) 再比较；用整行宽（≥300px）的绿色横边定位 top/bot；只按矩形几何擦上下横边与左右竖边，并补一档抗锯齿绿（G>90）fringe；取样时排除任何绿像素。10-04 122 张全量复验：宽绿行/竖边残留 0。",
+  "tags": [
+   "supplement",
+   "mock",
+   "rows.jsonl",
+   "green_box",
+   "numpy",
+   "uint8",
+   "overflow"
+  ]
+ },
+ {
+  "date": "2026-12-04",
+  "error_message": "同一张画面里目标用户的真实评论与 mock 评论同时出现，且真实那条带等级数字、mock 那条没有，徽章样式对不上。",
+  "root_cause": "行选择只跳过目标名所在的那一行，没有跳过整张画面；目标在同一帧里本来就有 1–2 条真实评论时，mock 另一行就会同名两条。",
+  "fix": "先统计画面里目标名的行数：0 条才可任选兼容行；恰好 1 条且是发布者自己那条才改它；≥2 条、或唯一一条不是自己那条，则跳过该画面。10-04 试跑 122 张复验 duplicate=0。",
+  "tags": [
+   "supplement",
+   "mock",
+   "rows.jsonl",
+   "identity",
+   "dedupe",
+   "badge"
+  ]
+ },
+ {
+  "date": "2026-12-04",
+  "error_message": "rows_mock 对数字开头的用户名（11爱、13全家自主、14安其等）会漏判同名：同一画面里目标真实评论和 mock 评论并存。",
+  "root_cause": "row_name 无条件 lstrip('0123456789') 去掉等级前缀，但用户名本身可能以数字开头（11爱）；比较时把 '11爱' 变成 '爱'，永远不等于 target '11爱'，重复检查失效。",
+  "fix": "row_name 保留原文；新增 same_name：原文相等，或去掉纯数字前缀后相等。行选择、重复跳过与 validate.py 全部改用 same_name。",
+  "tags": [
+   "supplement",
+   "mock",
+   "rows.jsonl",
+   "username",
+   "dedupe",
+   "validation"
+  ]
+ },
+ {
+  "date": "2026-12-04",
+  "error_message": "rows_mock 选到多行评论的第一行时，只擦/框住本行；OCR 漏读续行（如“无关全杨：老奇瑞车主，一直”后的“看好自家的技术”）残留在绿框下方，评论语义断裂。",
+  "root_cause": "is_single_line 只依赖 rows.jsonl 的续行行；当 OCR 没识别出续行（该行根本不在 rows 里）时判断失效。正常单行评论下一行间距 8~32px，漏读一行时间距 >32px。",
+  "fix": "新增 gap_ok(row, rows)：存在下一行且间距 8~32px 才可选；没有下一行的最末行也不选。行选择加该条件，validate.py 新增 gap_bad 复核。10-04 复验 122/122、gap_bad=0。",
+  "tags": [
+   "supplement",
+   "mock",
+   "rows.jsonl",
+   "multi-line",
+   "ocr",
+   "visual"
+  ]
+ },
+ {
+  "date": "2026-12-04",
+  "error_message": "以为直播跑的全部 frames/*_roi.jpg 都可当干净画布；实际是 OCR 调试图（每条评论彩色框+黑色序号条，饱和像素 1.8万~9万）。",
+  "root_cause": "seg*/frames 是 livepipe 的 QA 可视化输出，不是原始截图；原始视频在生成机上（summary.video 指向 /root/livepipe_batches/...），本机没有。",
+  "fix": "rows_mock 的直播数据仍以交付树里的干净图为准（10-19 共 3,645 张 / 3,308 个画面）；要覆盖 12,060 帧需拿到原始视频再逐帧对齐抽取。",
+  "tags": [
+   "supplement",
+   "mock",
+   "rows.jsonl",
+   "frames",
+   "livepipe",
+   "qa"
+  ]
+ },
+ {
+  "date": "2026-12-04",
+  "error_message": "rows_mock 每画面只出 1 张，3,308 画面覆盖不了 6,311 缺口；多遍模式又给同一目标重复用了同一画面（169 对）。",
+  "root_cause": "单遍主循环每画面最多出 1 张；--passes 只按缺口排序重扫，没有记录 (目标,画面) 与画面已用行。",
+  "fix": "新增 --passes（每遍每画面最多 1 张）+ used_tc/used_rows 去重；发布者自己的画面优先给本人，其余按缺口分配。10-19 全量 193 户 6,311/6,311、3,295/3,308 画面被使用、每画面 ≤2 张、同户同画面 0 重复。",
+  "tags": [
+   "supplement",
+   "mock",
+   "rows.jsonl",
+   "capacity",
+   "dedupe",
+   "passes"
+  ]
+ },
+ {
+  "date": "2026-12-04",
+  "error_message": "验收把 10-19 一条产出误报为绿框残留（1514 个绿像素，y296–321、x473–588）。",
+  "root_cause": "绿色像素来自视频区里的“央视财经 直播”绿色角标，不在评论面板；验收脚本全图扫描。",
+  "fix": "验收先屏蔽 y<640（视频区），只查评论面板与左右边；重验 green_remnant=0。",
+  "tags": [
+   "supplement",
+   "mock",
+   "validation",
+   "false-positive"
+  ]
+ },
+ {
+  "date": "2026-12-04",
+  "error_message": "按 rows.jsonl 的 t 直接 ffmpeg -ss t 抽帧，前半段对得上，50 分钟后画面/时钟差 4 分钟（t=3002.4 的帧实际在 2721.79s）。",
+  "root_cause": "livepipe 的 t = 解码帧号 / fps（cv2 平均帧率）；这批录屏是 VFR，逐帧 pts 与 idx/fps 累计漂移，越到后面越大，不能把 t 当视频秒数。",
+  "fix": "先用 ffprobe 导 frame=pts_time 表，按 idx=round(t*fps) 取 pts[idx]，再 ffmpeg -ss pts[idx] 抽帧；用注释帧对照 top 区灰度差 <6 验证。新工具 mock_scale/rows/extract_live_frames.py。",
+  "tags": [
+   "livepipe",
+   "rows-mock",
+   "video",
+   "vfr",
+   "ffmpeg"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "本机/外网访问 https://live-audit.cantotimes.com 连接失败（没有到主机的路由），但服务器本机 curl 127.0.0.1:8765 与 nginx --resolve 均返回 200。",
+  "root_cause": "work1 的 firewalld 默认只放行 22/tcp，80/443 在 input 链被拒绝；nginx、证书、反代和 systemd 服务本身都正常。",
+  "fix": "root@47.93.88.128 执行 firewall-cmd --permanent --add-service=http --permanent --add-service=https && firewall-cmd --reload（先确认 ufw inactive、iptables INPUT ACCEPT，不是多层防火墙冲突）。open 后本机 /dev/tcp 探测 80/443 可连，公网 HTTPS 200、HTTP 301。",
+  "tags": [
+   "deploy",
+   "nginx",
+   "https",
+   "firewalld",
+   "work1",
+   "live-audit"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "线上补图任务 expand_plan 第一条命令即失败：expand_produce.py: error: unrecognized arguments: --targets-json …",
+  "root_cause": "服务器仓库 HEAD 的 mock_scale/expand/expand_produce.py 不支持 --targets-json，但同仓库 review_service/supplement.py 的 build_commands 已按新口径生成该参数；本机新代码未提交/未同步到服务器，形成半升级状态。",
+  "fix": "把本机 mock_scale 的 expand_produce.py、core/{batch_body,batch_produce,config,runconfig,upstream_geom}.py 与 expand/batch_* config.json 同步到 work1 和 172.16.1.169；同步前在 /root/supp/backup 备份。同步后 --help 可见 --targets-json，plan 段正常出账。",
+  "tags": [
+   "supplement",
+   "expand",
+   "deploy",
+   "version-skew",
+   "work1",
+   "169"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "expand 量图全部抛 FontNotFoundError：候选字体一个都不存在 NotoSansCJK-Medium/Regular.ttc；出片 0 张。",
+  "root_cause": "work1 与 172.16.1.169 都没装 fonts-noto-cjk；expand/replace_username 量字依赖 CJK 字体，缺字体时每张图 measure 崩溃并跳过。",
+  "fix": "两机 apt-get install -y fonts-noto-cjk（Debian/Ubuntu 包），确认 /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 存在；重跑后 QQ 871 / 奇瑞 78 / 风云 207 张全部成功。",
+  "tags": [
+   "supplement",
+   "expand",
+   "fonts",
+   "work1",
+   "169",
+   "deploy"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "补图回调 produced 只有 615 张，但 expand 阶段实际出了 1,156 张；有正文成品的账号其余 expand 图全部丢失。",
+  "root_cause": "build_commands 给 expand 命令的 dict 没写 out 字段，只有 body 写 out；_collect_local_produced 只扫有 out 的命令。body 阶段对同一账号是整体替换（produced[key]=body rels），不是按张补位，因此 body 只成功 1~52 张时会覆盖掉该账号全部 expand 成品。",
+  "fix": "本次用自定义汇总：逐账号 body 文件优先，再追加 expand 目录里未出现的文件，按 users[key].fake 截断，然后调用 _materialize_results 补落库（幂等）。615→1,158 张。代码层应给 expand 命令补 out，或把 _collect_local_produced 改成「body 优先 + 剩余用 expand 补位」。",
+  "tags": [
+   "supplement",
+   "produced",
+   "callback",
+   "body",
+   "expand",
+   "bug"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "body_text.measure_body 新取色在 emoji 框位于正文左侧（名字区）时，白正文被量成灰色 (126,126,126)；400 张抽样里 1 张回归。",
+  "root_cause": "排除列计算 hi = min(patch.width, b[2]-x0+1) 在框完全位于 patch 左边时为负数；Python 切片 exclude_cols[lo:hi] 等价于 [0:width-4]，把正文几乎整段排除，只剩抗锯齿边缘像素。",
+  "fix": "两个排除循环都加 `if hi > lo` 且 lo/hi 先夹到 [0, width]；随后 400 张复测回归 0，23 张白正文由奶油色修正为 #FFFFFF。",
+  "tags": [
+   "body_text",
+   "color",
+   "emoji",
+   "slice",
+   "regression",
+   "bug"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "用户反馈补图字体仍不对：真图的字更粗；现行 Noto Medium 笔画明显偏细。",
+  "root_cause": "config.FONT_WEIGHT 仍是 Medium，FONT_PATHS 第一项也硬编码 NotoSansCJK-Medium.ttc；真实直播 UI（抖音/快手/微博样张）的字形笔画更粗，同字高宽度接近不代表笔画密度接近。",
+  "fix": "FONT_WEIGHT 改 Bold，FONT_PATHS 首选 NotoSansCJK-Bold.ttc，platform_style.FALLBACK_FONT 同步 Bold；对比页新增 Bold / Bold+0.887 两列。实测 Bold 同字高宽度比 0.975（真图），笔画密度接近；再叠加 0.887 会偏窄（0.902）。",
+  "tags": [
+   "font",
+   "weight",
+   "bold",
+   "noto",
+   "supplement",
+   "bug"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "用户报补图「用户名↔冒号」「冒号↔正文」相对距离变了，右侧卡片位置移动；抖音/视频号/快手都有。",
+  "root_cause": "① load_geoms 对 needs_geom=False 的平台（抖音）直接返回空，expand 用整行 ROI 的像素启发式，ROI 含右侧卡片 ⇒ tail_span 把卡片圈进尾巴，shift_tail 整块平移；② expand_manifest 没写 tail_shift，batch_body 拿底图 geom 量扩图，冒号/正文错位；③ saturation_run 名字首字与徽章/气泡并段时平均彩度被稀释，槽位少首字（琳琳大王→琳琳二哥）；④ Bold 后白字占满正文框，_estimate_bg 全框众数选成白，墨迹反转；⑤ 快手擦除矩形贴到绿框，残余把绿线算成 RESIDUAL。",
+  "fix": "load_geoms 所有平台都先试上游 geom；expand_manifest 写 tail_shift，batch_body 用 _shift_geom 平移冒号/正文/表情；geom 存在时按名字窗口内的饱和列扩槽位；_estimate_bg 外圈众数优先；region_ink 忽略荧光绿。三条真实底图验证：3→3/14→14、3→3/15→15、5→5/16→16，卡片改动 0。",
+  "tags": [
+   "supplement",
+   "geometry",
+   "tail_shift",
+   "card",
+   "spacing",
+   "bold",
+   "bg",
+   "bug"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "字重一刀切改 Bold 后快手/视频号偏粗；用户纠正：不同平台字重不一样，抖音要加粗、快手不用。",
+  "root_cause": "config.FONT_WEIGHT 是全局单值，platform_style.FontProfile 没有 weight 字段；渲染链路（draw_text.plan_name/render_body）只读全局字重，无法按平台分档。",
+  "fix": "FontProfile 增加 weight：抖音 Bold、微博 Bold、视频号/快手 Medium。draw_text.load_font/resolve_font_path/fit_font_size/plan_name 增加 weight 参数；replace_username/replace_body/batch_body/expand 全链路按 profile/platform 传字重；expand 的宽度/字号规划也用同一字重。四平台审计页 四平台字重对照.html：fill/stroke 实测选档。",
+  "tags": [
+   "font",
+   "weight",
+   "platform",
+   "bold",
+   "medium",
+   "supplement",
+   "bug"
+  ]
+ }
 ]

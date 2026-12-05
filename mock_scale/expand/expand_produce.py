@@ -68,10 +68,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core"))
 
 import batch_produce as bp  # noqa: E402
 import batch_run  # noqa: E402
+import body_text  # noqa: E402
 import config  # noqa: E402
 import draw_text  # noqa: E402
 import inpaint_local  # noqa: E402
 import inkmask  # noqa: E402
+import platform_style  # noqa: E402
 import platforms  # noqa: E402
 import replace_username as ru  # noqa: E402
 import runconfig  # noqa: E402
@@ -641,8 +643,8 @@ def fit_cache_stats() -> dict:
     return dict(_FIT_STATS)
 
 
-def _fit_cache_key(text: str, glyph_height: int) -> str:
-    payload = f"{_FIT_FP}\x00{text}\x00{int(glyph_height)}"
+def _fit_cache_key(text: str, glyph_height: int, weight: Optional[str] = None) -> str:
+    payload = f"{_FIT_FP}\x00{weight or ''}\x00{text}\x00{int(glyph_height)}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 
@@ -779,7 +781,8 @@ def measure_base(item: tuple, profile_key: str,
     cand.glyph_height = region.glyph_height
     # 字号 = 把**这张图自己那个名字**的墨高对到本图字高（不是拿中文样例去对，见
     # `fit_font_size_for`）：名字是纯数字/纯英文时，这两者差 20% 以上。
-    cand.natural_font_size = fit_font_size_for(username, region.glyph_height)
+    _weight = platform_style.font_profile_for(profile_key).weight
+    cand.natural_font_size = fit_font_size_for(username, region.glyph_height, _weight)
     cand.tail_slack = max(0, region.max_name_width - region.slot_width)
     cand.multi_line = region.multi_line
     cand.has_emoji = bool(region.has_emoji)
@@ -917,7 +920,7 @@ def name_class(name: str) -> str:
     return "latin" if re.search(r"[A-Za-z]", name) else "cjk"
 
 
-def fit_font_size_for(text: str, glyph_height: int) -> int:
+def fit_font_size_for(text: str, glyph_height: int, weight: Optional[str] = None) -> int:
     """**这串字**写在这张底图上该用多大字号 = 把**它自己的墨高**对到这张底图的字高。
 
     ⚠️ 不能拿固定样例去对（`draw_text.fit_font_size` 的默认样例是中文「爱国者」）：
@@ -930,19 +933,20 @@ def fit_font_size_for(text: str, glyph_height: int) -> int:
         return 0
     sample = text or "爱国者"
     if _FIT_CACHE is None or not _FIT_FP:
-        return draw_text.fit_font_size(glyph_height, sample=sample).size
-    key = _fit_cache_key(sample, glyph_height)
+        return draw_text.fit_font_size(glyph_height, sample=sample, weight=weight).size
+    key = _fit_cache_key(sample, glyph_height, weight)
     hit = _FIT_CACHE.get(key)
     if isinstance(hit, int):
         _FIT_STATS["hit"] += 1
         return hit
-    size = draw_text.fit_font_size(glyph_height, sample=sample).size
+    size = draw_text.fit_font_size(glyph_height, sample=sample, weight=weight).size
     _FIT_CACHE[key] = int(size)
     _FIT_STATS["miss"] += 1
     return size
 
 
-def platform_width(name: str, font_size: int, wk: Mapping[str, float]) -> int:
+def platform_width(name: str, font_size: int, wk: Mapping[str, float],
+                   weight: Optional[str] = None) -> int:
     """这个名字**平台会画多宽** = ``k[字形类] × 我们的墨宽``（**只用于名字对账**）。
 
     名字对账的两边必须同尺度：`self_slot` 是**平台**画的像素，而候选宽是**我们**的像素。
@@ -951,10 +955,10 @@ def platform_width(name: str, font_size: int, wk: Mapping[str, float]) -> int:
     """
     if not name or font_size <= 0:
         return 0
-    return int(round(wk.get(name_class(name), 1.0) * bp._name_width(name, font_size)))
+    return int(round(wk.get(name_class(name), 1.0) * bp._name_width(name, font_size, weight)))
 
 
-def calibrate_width_k(cands: list["Base"]) -> tuple[dict[str, float], dict[str, int]]:
+def calibrate_width_k(cands: list["Base"], weight: Optional[str] = None) -> tuple[dict[str, float], dict[str, int]]:
     """从**本语料**标定平台字形比 k，**按字形类分开**（见 :data:`WIDTH_K_FALLBACK`）。
 
     只采**名字不以数字开头**的图：那些图上显示名 = 用户名（:data:`NAME_STRIP_DIGITS`
@@ -970,7 +974,7 @@ def calibrate_width_k(cands: list["Base"]) -> tuple[dict[str, float], dict[str, 
         nm = c.username
         if not nm or re.match(r"^\d", nm):   # 前缀数字可能被平台删了 ⇒ 宽度不可比
             continue
-        exp = bp._name_width(nm, c.natural_font_size)
+        exp = bp._name_width(nm, c.natural_font_size, weight)
         if exp > 0:
             buckets[name_class(nm)].append(c.slot_width / exp)
     kw: dict[str, float] = {}
@@ -983,7 +987,8 @@ def calibrate_width_k(cands: list["Base"]) -> tuple[dict[str, float], dict[str, 
 
 
 def resolve_name(username: str, self_slot: int, self_gh: int,
-                 wk: Optional[Mapping[str, float]] = None, pill_w: int = 0) -> tuple[str, str]:
+                 wk: Optional[Mapping[str, float]] = None, pill_w: int = 0,
+                 weight: Optional[str] = None) -> tuple[str, str]:
     """把 `manifest.username` 对成**图上显示的那个昵称**（见 :data:`NAME_STRIP_DIGITS`）。
 
     尺子 = :func:`platform_width` = **平台会画多宽**（我们字体的墨宽 × 该类 k）。
@@ -1018,10 +1023,10 @@ def resolve_name(username: str, self_slot: int, self_gh: int,
     # ⚠️ **所有候选共用同一个字号**（按用户名本身定）：逐候选各自 fit 会让"只有矮字形"的
     # 候选拿到更大的字号（`XW` 全是字母 ⇒ 按 0.72em 对目标高 ⇒ 字号比 `5XW` 大一截），
     # 那样几个候选的宽度就**不在同一把尺子上**，比出来的差没有意义。
-    fs = fit_font_size_for(username, self_gh)
+    fs = fit_font_size_for(username, self_gh, weight)
 
     def _w(s: str) -> int:
-        return platform_width(s, fs, wk)
+        return platform_width(s, fs, wk, weight)
 
     best, best_gap = username, abs(_w(username) - self_slot)
     for k in range(1, len(digits) + 1):
@@ -1040,7 +1045,8 @@ def resolve_name(username: str, self_slot: int, self_gh: int,
     return username, ""
 
 
-def fit_ratio(slot_width: int, name: str, natural_font_size: int) -> float:
+def fit_ratio(slot_width: int, name: str, natural_font_size: int,
+              weight: Optional[str] = None) -> float:
     """`槽位宽 ÷ 该图自然字号下显示名的墨迹宽`（见 :data:`NAME_FIT_LO`）。
 
     用**该图自己的自然字号**归一化，是为了避开"同名跨素材字号不一致"这个干扰
@@ -1048,11 +1054,11 @@ def fit_ratio(slot_width: int, name: str, natural_font_size: int) -> float:
     """
     if slot_width <= 0 or natural_font_size <= 0 or not name:
         return 0.0
-    exp = bp._name_width(name, natural_font_size)
+    exp = bp._name_width(name, natural_font_size, weight)
     return slot_width / exp if exp else 0.0
 
 
-def expected_width(name: str, font_size: int) -> int:
+def expected_width(name: str, font_size: int, weight: Optional[str] = None) -> int:
     """这个名字写在这张底图上**该占多宽**（`expand/扩展张数.md` §15 的口径）。
 
     = **我们字体在该字号下的墨宽**（`bp._name_width`）—— 也就是**出片真写出来的宽度**。
@@ -1064,10 +1070,11 @@ def expected_width(name: str, font_size: int) -> int:
     """
     if not name or font_size <= 0:
         return 0
-    return int(round(bp._name_width(name, font_size)))
+    return int(round(bp._name_width(name, font_size, weight)))
 
 
-def apply_name_gate(cands: list[Base], names: dict[str, str]) -> Counter:
+def apply_name_gate(cands: list[Base], names: dict[str, str],
+                    weight: Optional[str] = None) -> Counter:
     """名字对账闸：把"槽位盖不住显示名"的图标成不可用（:data:`NAME_FIT_LO` / :data:`NAME_FIT_HI`）。
 
     必须在 `resolve_display_names` 之后、`allocate` 之前跑 —— 名字是**按用户**对账出来的
@@ -1085,7 +1092,8 @@ def apply_name_gate(cands: list[Base], names: dict[str, str]) -> Counter:
         # 闸比的是"**这张图上写这个名字**会不会被切"⇒ 字号按**这串名字**定（`fit_font_size_for`），
         # 不用 `natural_font_size`（那是这张图**它自己**名字的字号）。
         c.name_ratio = fit_ratio(c.slot_width, name,
-                                 fit_font_size_for(name, c.glyph_height))
+                                 fit_font_size_for(name, c.glyph_height, weight),
+                                 weight)
         if not c.name_ratio:
             continue
         if c.name_ratio < NAME_FIT_LO:
@@ -1196,6 +1204,47 @@ def user_text_color(self_recs: list[Base]) -> tuple[Optional[tuple[int, int, int
     return color, len(cols), dev
 
 
+def user_body_color(
+    self_recs: list[Base], platform_key: str, *, max_samples: int = 6,
+) -> tuple[Optional[tuple[int, int, int]], int, int]:
+    """一个用户的正文色 = 他自己图上量到的干净正文色的逐通道中位数。
+
+    与 :func:`user_text_color` 同一条口径：**同一个用户的东西用他自己的**。底图是
+    别人的图，别人的正文色凭什么决定这个用户的新正文色？逐张量还会把底图的
+    emoji/JPEG 色偏带进出片，同一个用户跨图颜色漂。
+
+    只抽前 ``max_samples`` 张自己图，省 I/O；每张用 ``body_text.measure_body``
+    的**清洗后取色**（排除 emoji 列 + 绿框 + 取核心像素中位数 + 平台色板吸附）。
+
+    Returns:
+        ``(色, 样本数, 最大偏离)``；一张都没量到时 ``(None, 0, 0)``。
+    """
+    cols: list[tuple[int, int, int]] = []
+    for rec in self_recs[:max_samples]:
+        geom = getattr(rec, "geom", None)
+        if not geom:
+            continue
+        try:
+            img = np.array(Image.open(rec.path).convert("RGB"))
+            region = body_text.measure_body(
+                img, geom, em=int(rec.glyph_height or 0) or None, platform=platform_key,
+            )
+        except Exception:  # noqa: BLE001 - 单张量不到不影响整个用户
+            continue
+        if region.ok and region.line_count >= 1 and region.color != (0, 0, 0):
+            cols.append(tuple(int(v) for v in region.color))
+    if not cols:
+        return None, 0, 0
+    arr = np.asarray(cols, dtype=np.float64)
+    med = np.median(arr, axis=0)
+    keep = np.abs(arr - med).max(axis=1) <= COLOR_DEV_MAX
+    if keep.sum() >= max(1, len(cols) // 2):
+        med = np.median(arr[keep], axis=0)
+    color = tuple(int(round(v)) for v in med)
+    dev = int(np.abs(arr - med).max())
+    return color, len(cols), dev
+
+
 def allocate(target: Target, name: str, pool: list[Base], *,
              base_cap: int, per_target_per_base: int,
              need: int, rng: random.Random, want_badge_w: int, require_base_badge: bool,
@@ -1205,6 +1254,7 @@ def allocate(target: Target, name: str, pool: list[Base], *,
              level_of: Optional[Mapping[str, Optional[str]]] = None,
              t_level: Optional[str] = None,
              level_soft: bool = False,
+             weight: Optional[str] = None,
              excluded_out: Optional[list] = None) -> list[tuple[Base, int]]:
     """挑 `need` 张底图（C1 硬约束 + |w−槽位| 打分 + C3/C4/C5）。
 
@@ -1261,7 +1311,7 @@ def allocate(target: Target, name: str, pool: list[Base], *,
                 skip_stat[b.path] = 1
             continue
         # 宽度按**这张底图 + 这串名字**逐对算（出片同源：`render_one` 传 `fit_text=name`）
-        w = expected_width(name, fit_font_size_for(name, b.glyph_height))
+        w = expected_width(name, fit_font_size_for(name, b.glyph_height, weight), weight)
         if not w:                                        # 名字/字号量不出来：不能用
             continue
         if w > b.slot_width + b.tail_slack:              # 硬约束：不出框
@@ -1468,20 +1518,26 @@ def load_rois(source: Path) -> dict[str, tuple[int, int, int, int]]:
 
 
 def load_geoms(source: Path, profile: "platforms.PlatformProfile") -> dict[str, dict]:
-    """`rel` → 上游几何（`text_box` / `colon_box` / …），**只给需要它的平台**。
+    """`rel` → 上游几何（`text_box` / `colon_box` / …），**所有平台都先试一遍**。
 
-    快手 App 的交付框是**多行融合框**（ROI 常装 2~6 行），目标行不一定是第一行
-    ⇒ 只有 `comments.jsonl` 的 `colon_box` 能定准。几何从交付树自动重建
-    （`manifest.json` + 各段 `comments.jsonl`，见 :mod:`upstream_geom`）。
-    重建失败**只警告**：退回像素启发式（会大量 LOC_NONE，但账上看得见）。
+    2026-12-05 用户报「后面的卡片位置移动了/冒号与正文距离变了」：抖音过去走
+    ``needs_geom=False`` ⇒ 这里直接返回 ``{}``，expand 只用 ROI 像素启发式。
+    ROI 常是整行宽（含右侧卡片/视频画面），``tail_span`` 会把卡片圈进尾巴 ⇒
+    用户名变宽/变窄时整块尾巴（含卡片）被平移。上游 ``comments.jsonl`` 的
+    ``text_box`` 是**紧贴文字**的，能天然把卡片排除在外。
+
+    ⇒ 现在不管平台，有几何就用；没有就退回像素启发式。``needs_geom`` 只决定
+    「没有几何时要不要大声警告」（快手多行融合框没有几何会大量 LOC_NONE）。
     """
-    if not profile.needs_geom:
-        return {}
     try:
         gs = upstream_geom.load(source)
     except upstream_geom.GeomError as exc:
-        print(f"  ⚠️ 平台 {profile.key} 需要上游几何，但自动重建失败：{exc}"
-              f" —— 退回像素启发式（会大量 LOC_NONE）", flush=True)
+        if profile.needs_geom:
+            print(f"  ⚠️ 平台 {profile.key} 需要上游几何，但自动重建失败：{exc}"
+                  f" —— 退回像素启发式（会大量 LOC_NONE）", flush=True)
+        else:
+            print(f"  ⚠️ 没拿到上游几何（{exc}）—— 退回像素启发式；"
+                  f"右侧卡片可能被当成尾巴跟着平移", flush=True)
         return {}
     print(f"  上游几何（自动重建）：{gs.describe()}", flush=True)
     return gs.items
@@ -1592,7 +1648,8 @@ def build_pool(source: Path, profile_key: str, workers: int, roi_inset: int = RO
 
 
 def resolve_display_names(cands: list[Base], targets: list[Target],
-                          wk: Mapping[str, float]) -> tuple[dict[str, str], Counter]:
+                          wk: Mapping[str, float],
+                          weight: Optional[str] = None) -> tuple[dict[str, str], Counter]:
     """每个用户对一次账：用户名 → 图上真正显示的名字（见 :data:`NAME_STRIP_DIGITS`）。
 
     一步到位地把**两处**用量算出来：
@@ -1634,7 +1691,7 @@ def resolve_display_names(cands: list[Base], targets: list[Target],
     for t in targets:
         recs = [c for c in by_dir.get(t.user_dir, []) if c.ok and c.slot_width > 0]
         slot, gh = _slot_gh(recs)
-        name, note = (resolve_name(t.username, slot, gh, wk, _pill_w(recs)) if gh
+        name, note = (resolve_name(t.username, slot, gh, wk, _pill_w(recs), weight) if gh
                       else (t.username, ""))
         names[t.user_dir] = name
         t.name, t.self_slot, t.self_name_note = name, slot, note
@@ -1645,7 +1702,7 @@ def resolve_display_names(cands: list[Base], targets: list[Target],
     for u in dict.fromkeys(empty):
         recs = [c for c in by_dir[u] if c.ok and c.slot_width > 0]
         slot, gh = _slot_gh(recs)
-        name, _n = (resolve_name(u.rsplit("-", 1)[0], slot, gh, wk, _pill_w(recs)) if gh else (u, ""))
+        name, _n = (resolve_name(u.rsplit("-", 1)[0], slot, gh, wk, _pill_w(recs), weight) if gh else (u, ""))
         names[u] = name
     return names, notes
 
@@ -1998,6 +2055,23 @@ def cmd_plan(args) -> int:
     if args.platform == "generic":
         profile_key = "generic"
     targets, meta = load_corpus(source)
+    targets_override: Optional[dict[str, int]] = None
+    if getattr(args, "targets_json", None):
+        raw = json.loads(Path(args.targets_json).read_text())
+        if isinstance(raw, dict) and isinstance(raw.get("targets"), dict):
+            raw = raw["targets"]
+        if not isinstance(raw, dict):
+            raise SystemExit("--targets-json 需要 {目录名: 目标总张数} 对象")
+        targets_override = {str(k): int(v) for k, v in raw.items()}
+        known = {t.user_dir for t in targets}
+        unknown = sorted(set(targets_override) - known)
+        if unknown:
+            print(f"  ⚠️ --targets-json 有 {len(unknown)} 个目录不在语料里：{unknown[:5]}")
+        targets = [t for t in targets if t.user_dir in targets_override]
+        _need = sum(max(0, targets_override[t.user_dir] - t.have) for t in targets)
+        print(f"外部目标：{len(targets)} 户 · 目标总张数 "
+              f"{sum(targets_override[t.user_dir] for t in targets)} · 要补 {_need} 张"
+              f"（覆盖按比例算的目标，未列出的用户不规划）")
     man = json.loads((source / "manifest.json").read_text())
     print(f"语料 {source}\n平台 profile = {profile_key}；目标用户 {len(targets)}")
     # C 档（`--level-pair`）：逐图 / 逐目标的等级（三级降级链 + 脏值闸）。**只影响配对**，
@@ -2052,12 +2126,13 @@ def cmd_plan(args) -> int:
     # 名字对账（把等级徽章的数字前缀删掉）用的尺子 = **该用户自己图上自然字号的 Noto 墨宽**。
     # ⚠️ 2026-10-11「全盘照上游」把 `adv_k` 与语料字号标定一起删了 ⇒ 这条尺子**系统性偏窄**
     # （平台字形比 Noto 宽 1.3~1.4 倍，见 :func:`resolve_name`）—— 连带代价见 `expand/扩展张数.md` §22。
-    wk, wk_n = calibrate_width_k(cands)
+    weight = platform_style.font_profile_for(profile_key).weight
+    wk, wk_n = calibrate_width_k(cands, weight)
     print(f"平台字形比 k（`槽位宽 ÷ 我们画的宽`，只用不以数字开头的名字量）："
           + "、".join(f"{_c} {wk[_c]:.3f}（n={wk_n[_c]}）" for _c in sorted(wk))
           + f"；样本 <{WIDTH_K_MIN_N} 的类取兜底 {WIDTH_K_FALLBACK}")
-    names, notes = resolve_display_names(cands, targets, wk)
-    gate = apply_name_gate(cands, names)
+    names, notes = resolve_display_names(cands, targets, wk, weight)
+    gate = apply_name_gate(cands, names, weight)
     ok = [c for c in cands if c.ok]
     print(f"名字对账闸（[{NAME_FIT_LO}, {NAME_FIT_HI}]）：{dict(gate)}；过闸后可用 {len(ok)} 张")
     fams = badge_families(ok)
@@ -2112,8 +2187,12 @@ def cmd_plan(args) -> int:
     level_stat: Counter = Counter()          # C 档：层级命中 / 目标等级已知度 / 排除数
     total_need = 0
     for t in sorted(targets, key=lambda x: -x.have):
-        want = plan_count(t.have, args.min_images, args.ratio)
-        need = want - t.have
+        if targets_override is not None:
+            want = max(0, targets_override[t.user_dir])
+            need = max(0, want - t.have)
+        else:
+            want = plan_count(t.have, args.min_images, args.ratio)
+            need = want - t.have
         total_need += max(0, need)
         self_recs = [c for c in by_dir.get(t.user_dir, []) if c.ok and c.slot_width > 0]
         self_slot, name, note = t.self_slot, t.name or t.username, t.self_name_note
@@ -2122,8 +2201,8 @@ def cmd_plan(args) -> int:
         # 名字在我们尺子上的宽（用**该用户自己图上自然字号的中位数**算）—— 只进报告：与他自己
         # 的 `self_slot` 并排看，就能看出"这个名字在这批图上大概占多宽"。
         _tgh = int(np.median([c.glyph_height for c in self_recs])) if self_recs else 0
-        _tfs = fit_font_size_for(name, _tgh)
-        w_t = expected_width(name, _tfs)
+        _tfs = fit_font_size_for(name, _tgh, weight)
+        w_t = expected_width(name, _tfs, weight)
         t_level = user_level.get(t.user_dir) if _level_on else None
         if t_level:
             level_stat["目标等级已知"] += 1
@@ -2138,6 +2217,7 @@ def cmd_plan(args) -> int:
         # 名字色 = **该用户自己图上量到的那些色的逐通道中位数**（用户 2026-10-11「建议固定用户颜色」）——
         # 与徽章同一条口径：同一个用户的东西用他自己的。见 :func:`user_text_color`。
         self_color, _cn, _cdev = user_text_color(self_recs)
+        self_body_color, _bn, _bdev = user_body_color(self_recs, profile_key)
         if self_color:
             stat["量到自己的名字色"] += 1
             if _cdev > COLOR_DEV_MAX:          # 自己图之间就差这么多 ⇒ 量测不稳，得看得见
@@ -2181,6 +2261,7 @@ def cmd_plan(args) -> int:
                            pair_badge_absent=pair_absent,
                            level_of=level_of if _level_on else None,
                            t_level=t_level, level_soft=bool(args.level_pair_soft),
+                           weight=weight,
                            excluded_out=excluded,
                            dir_use=dir_use, pair_use=pair_use, bucket_use=bucket_use,
                            path_use=path_use, skip_stat=alnum_used)
@@ -2198,6 +2279,8 @@ def cmd_plan(args) -> int:
                           "badge_votes": _wv if self_img else 0,
                           "text_color": list(self_color) if self_color else [],
                           "text_color_n": _cn, "text_color_dev": _cdev,
+                          "self_body_color": list(self_body_color) if self_body_color else [],
+                          "self_body_color_n": _bn, "self_body_color_dev": _bdev,
                           "no_sprite": self_img is None, "name_note": note,
                           "pool": pool_n, "short_reason": short_reason,
                           **({"t_level": t_level, "level_excluded": len(excluded)}
@@ -2205,7 +2288,7 @@ def cmd_plan(args) -> int:
         for b, _bucket in picked:
             # 这张底图上名字该占的宽 = **这张底图自己的字号**下的 Noto 墨宽（与出片同源：
             # `process_image` 就是逐张按这张底图的墨高定字号）。
-            w_b = expected_width(name, fit_font_size_for(name, b.glyph_height))
+            w_b = expected_width(name, fit_font_size_for(name, b.glyph_height, weight), weight)
             _tier = pair_tier(t_level, level_of.get(str(b.path))) if _level_on else None
             if _tier == "excluded" and args.level_pair_soft:
                 _tier = "cross"     # C′：明确不同只排后，仍然是**真实配对**，要进 R_lvl 的分母
@@ -2222,6 +2305,7 @@ def cmd_plan(args) -> int:
                          "self_image": self_img.path if self_img else "",
                          "badge_rect": list(self_img.badge_rect) if self_img else [],
                          "self_color": list(self_color) if self_color else [],
+                         "self_body_color": list(self_body_color) if self_body_color else [],
                          **({"tier": _tier, "t_level": t_level,
                              "b_level": level_of.get(str(b.path))}
                             if _level_on else {})})
@@ -2750,7 +2834,11 @@ def append_manifest(root: Path, src_root: Path, rows: list[dict],
             entry.update({"rel": f"{new_dir}/扩展{r['n']}.jpg", "origin": "synthesized",
                           "target_user": r["name"], "base_from": base_rel, "body_from": base_rel,
                           "badge_from": str(Path(r["sprite_from"]).relative_to(root))
-                          if r.get("sprite_from") else ""})
+                          if r.get("sprite_from") else "",
+                          # 正文阶段要按这个位移把底图 geom 的「冒号/正文」一起挪；
+                          # 不写进 manifest，body 阶段会拿旧坐标去量扩图 ⇒ 冒号↔正文
+                          # 距离变、甚至把右侧卡片当正文擦掉（2026-12-05 用户报）。
+                          "tail_shift": int(r.get("tail_shift") or 0)})
             u.setdefault("images", []).append(entry)
             added += 1
         u["dir"] = new_dir
@@ -3101,6 +3189,9 @@ def main() -> int:
                     help="B 档：plan 时读/写量测缓存 `measure_cache.json`（默认关；"
                          "同文件同框第二次量测几乎为 0）")
     ap.add_argument("--only", default=None, help="只跑这些用户（目录名 / 显示名，逗号分隔；P3 用）")
+    ap.add_argument("--targets-json", default=None,
+                    help="P1 用：逐用户目标总张数 {目录名: 张数}；只规划列出的用户，"
+                         "覆盖 --ratio/--min-images 算出的目标")
     ap.add_argument("--limit", type=int, default=None, help="每个用户最多出几张")
     ap.add_argument("--samples", type=int, default=None, help="sample 模式出几张")
     ap.add_argument("--out", default=None, help="run 模式的**预演树**（给了就不动语料）；sample 模式默认 /tmp/expand_samples")

@@ -90,8 +90,12 @@ def _load_font_cached(path: str, size: int, face_index: int) -> ImageFont.FreeTy
     return ImageFont.truetype(path, size, index=face_index)
 
 
-def resolve_font_path() -> str:
-    """在候选列表里挑第一个真实存在的字体文件。
+def resolve_font_path(weight: str | None = None) -> str:
+    """挑字体文件：``weight`` 给了就优先 ``NotoSansCJK-<weight>.ttc``。
+
+    Args:
+        weight: ``Regular`` / ``Medium`` / ``Bold`` …；None = 走 ``config.FONT_PATHS``
+                的默认顺序。平台档案通过这个参数做**按平台分字重**。
 
     Returns:
         字体文件路径。
@@ -99,6 +103,10 @@ def resolve_font_path() -> str:
     Raises:
         FontNotFoundError: 一个候选都不存在。
     """
+    if weight:
+        preferred = f"/usr/share/fonts/opentype/noto/NotoSansCJK-{weight}.ttc"
+        if Path(preferred).is_file():
+            return preferred
     for p in config.FONT_PATHS:
         if Path(p).exists():
             return p
@@ -108,11 +116,12 @@ def resolve_font_path() -> str:
     )
 
 
-def load_font(size: int) -> ImageFont.FreeTypeFont:
+def load_font(size: int, weight: str | None = None) -> ImageFont.FreeTypeFont:
     """加载指定字号的字体。
 
     Args:
-        size: Pillow 的 em 字号（不是墨迹高度）。
+        size:   Pillow 的 em 字号（不是墨迹高度）。
+        weight: ``Regular`` / ``Medium`` / ``Bold`` …；None = 默认字重。
 
     Returns:
         字体对象。
@@ -120,7 +129,7 @@ def load_font(size: int) -> ImageFont.FreeTypeFont:
     Raises:
         FontNotFoundError: 找不到字体。
     """
-    return _load_font_cached(resolve_font_path(), size, config.FONT_FACE_INDEX)
+    return _load_font_cached(resolve_font_path(weight), size, config.FONT_FACE_INDEX)
 
 
 def measure_ink(text: str, font: ImageFont.FreeTypeFont) -> tuple[int, int, int, int]:
@@ -152,7 +161,8 @@ def measure_ink(text: str, font: ImageFont.FreeTypeFont) -> tuple[int, int, int,
     )
 
 
-def fit_font_size(target_height: int, sample: str = "爱国者") -> ImageFont.FreeTypeFont:
+def fit_font_size(target_height: int, sample: str = "爱国者",
+                  weight: str | None = None) -> ImageFont.FreeTypeFont:
     """二分搜索出「墨迹高度最接近 target_height」的字号。
 
     换字体会改变「字号 → 墨迹高度」的映射，所以这里**不查表、不乘系数**，
@@ -166,11 +176,11 @@ def fit_font_size(target_height: int, sample: str = "爱国者") -> ImageFont.Fr
         字号最接近的字体对象。
     """
     lo, hi = config.FONT_SIZE_MIN, config.FONT_SIZE_MAX
-    best = load_font(lo)
+    best = load_font(lo, weight)
     best_err = 10**9
     while lo <= hi:
         mid = (lo + hi) // 2
-        font = load_font(mid)
+        font = load_font(mid, weight)
         h = measure_ink(sample, font)[1]
         err = abs(h - target_height)
         if err < best_err:
@@ -351,6 +361,7 @@ def fit_name(
     font: ImageFont.FreeTypeFont,
     max_width: int,
     fit: str,
+    weight: str | None = None,
 ) -> tuple[str, ImageFont.FreeTypeFont, int]:
     """把新用户名塞进宽度为 ``max_width`` 的预算里。
 
@@ -389,7 +400,7 @@ def fit_name(
             measure_ink(number, font)[0] > max_width
             and font.size > config.FONT_SIZE_MIN
         ):
-            font = load_font(font.size - 1)
+            font = load_font(font.size - 1, weight)
 
     return number, font, truncated
 
@@ -407,6 +418,7 @@ def plan_name(
     font_size: int | None = None,
     fit_text: str | None = None,
     shift_base_width: int | None = None,
+    font_weight: str | None = None,
 ) -> DrawReport:
     """**只算不画**：定字号、裁到预算内、补满槽位、算出要写的字和尾巴该挪多少。
 
@@ -490,7 +502,8 @@ def plan_name(
         # 由调用方传 `fit_text`，让**那串字自己**去对目标高度（见 `fit_text` 那段）。
         # 去 emoji：emoji 比汉字高，量它会把字号撑大（与本函数上面那段同一个理由）。
         sample = strip_emoji(fit_text)[0] if fit_text else ""
-        font = fit_font_size(glyph_height, sample=sample if sample.strip() else "爱国者")
+        font = fit_font_size(glyph_height, sample=sample if sample.strip() else "爱国者",
+                             weight=font_weight)
     else:
         size = max(config.FONT_SIZE_MIN, min(config.FONT_SIZE_MAX, int(font_size)))
         if size != int(font_size):
@@ -498,9 +511,9 @@ def plan_name(
                 "给定的字号 %d 超出 [%d, %d]，已夹到 %d",
                 int(font_size), config.FONT_SIZE_MIN, config.FONT_SIZE_MAX, size,
             )
-        font = load_font(size)
+        font = load_font(size, font_weight)
         LOGGER.debug("字号按给定值钉死：%d（本图量出来的字高是 %dpx）", size, glyph_height)
-    number, font, truncated = fit_name(clean, font, max_width, fit)
+    number, font, truncated = fit_name(clean, font, max_width, fit, weight=font_weight)
     w, _h, off_x, off_y = measure_ink(number, font)
 
     filled = 0
@@ -525,7 +538,7 @@ def plan_name(
         shift_px=w - shift_base,
         off_x=off_x,
         off_y=off_y,
-        font_path=resolve_font_path(),
+        font_path=resolve_font_path(font_weight),
         stripped_chars=len(stripped),
         filled_chars=filled,
     )

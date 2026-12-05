@@ -59,6 +59,7 @@ import numpy as np
 
 import config
 import inkmask
+import platform_style
 
 REASON_NO_GEOM = "NO_GEOM"
 """上游没给 ``text_box``（或形状不是 4 个整数）。"""
@@ -390,8 +391,23 @@ BG_BIN_LEVELS: int = 8
 """
 
 
+def _mode_color(flat: np.ndarray) -> tuple[np.ndarray, float]:
+    """分箱众数箱的中位数，以及它占总样本的比例。"""
+    quant = flat // BG_BIN_LEVELS
+    packed = (quant[:, 0] << 10) | (quant[:, 1] << 5) | quant[:, 2]
+    values, counts = np.unique(packed, return_counts=True)
+    winner = values[int(np.argmax(counts))]
+    members = flat[packed == winner]
+    color = np.median(members, axis=0).round()
+    return color, float(counts.max() / len(flat))
+
+
 def _estimate_bg(patch: np.ndarray) -> tuple[int, int, int]:
     """框内底色：**分箱后的众数箱**取中位数（不是精确色众数 —— 见 :data:`BG_BIN_LEVELS`）。
+
+    2026-12-05（Bold 后）：正文框贴字、粗体字占满框时，全框众数会被**字色**（白）
+    抢走，量出来的 bg=255 让墨迹掩码反过来。先看**外圈**（1~2px 边框）——
+    那里通常还是背景；外圈主色占比 ≥25% 就用它，否则退回全框众数。
 
     Args:
         patch: ``(H, W, 3)`` 的 RGB 数组（正文框**内**，不外扩）。
@@ -400,16 +416,21 @@ def _estimate_bg(patch: np.ndarray) -> tuple[int, int, int]:
         ``(r, g, b)``。空数组退回 ``(0, 0, 0)``（调用方会因此量不出墨迹 ⇒ 跳过）。
     """
     if patch.size == 0:
-        return (0, 0, 0)
+        return np.array([0, 0, 0], dtype=np.uint8)
     flat = patch.reshape(-1, 3).astype(np.int32)
-    quant = flat // BG_BIN_LEVELS
-    packed = (quant[:, 0] << 10) | (quant[:, 1] << 5) | quant[:, 2]
-    values, counts = np.unique(packed, return_counts=True)
-    winner = values[int(np.argmax(counts))]
-    members = flat[packed == winner]
-    # 中位数而不是均值：箱里可能混着字的抗锯齿边缘，均值会被拽偏
-    return np.array(
-        [int(v) for v in np.median(members, axis=0).round()], dtype=np.uint8)
+    h, w = patch.shape[:2]
+    b = max(1, min(2, min(h, w) // 4))
+    border = np.concatenate([
+        patch[:b].reshape(-1, 3),
+        patch[-b:].reshape(-1, 3),
+        patch[:, :b].reshape(-1, 3),
+        patch[:, -b:].reshape(-1, 3),
+    ]).astype(np.int32)
+    color, share = _mode_color(border)
+    if share >= 0.25:
+        return np.array([int(v) for v in color], dtype=np.uint8)
+    color, _ = _mode_color(flat)
+    return np.array([int(v) for v in color], dtype=np.uint8)
 
 
 # --------------------------------------------------------------------------
@@ -422,6 +443,7 @@ def measure_body(
     geom: dict,
     *,
     em: Optional[int] = None,
+    platform: Optional[str] = None,
 ) -> BodyRegion:
     """量一条评论的正文几何。
 
@@ -431,6 +453,8 @@ def measure_body(
                ``badge_box`` / ``emojis`` 本模块不用（跳过判据已经够）。
         em:    这一行**名字**的 em（字号）。给了就按它算字数与断行宽度上限；
                不给就自己量正文的墨迹字高（本字体 ``ink_height == size``）。
+        platform: 平台键（``douyin`` / ``generic`` …）。给了就按该平台标准色做
+               ΔE ≤ 6 的吸附；None = 原样返回测量值。
 
     Returns:
         :class:`BodyRegion`。``region.ok`` 为 False 时**不要拿去做替换**，
@@ -564,12 +588,45 @@ def measure_body(
 
     para_left = lines[1].left if len(lines) > 1 else first.left
 
-    # 取色：只看第一行的正文列 + 那一行的行带（别把徽章 / 下一行拉进来）
+    # 取色：只看第一行的正文列 + 那一行的行带（别把徽章 / 下一行拉进来）。
     cols = np.zeros(ink.shape[1], dtype=bool)
     cols[first.left - x0 : first.right - x0 + 1] = True
     rows = np.zeros(ink.shape[0], dtype=bool)
     rows[t0 : b0 + 1] = True
-    color = inkmask._core_color_of(patch, ink, cols, rows)
+    # 排除 emoji 列（2026-12-05 补图字体/颜色方案）：上游 ``emojis`` 的框最准；
+    # 再按列段彩度补一道 —— 白字正文彩度 ~0，黄色「赞」/红色「666」在 100 以上。
+    exclude_cols = np.zeros(ink.shape[1], dtype=bool)
+    for e in geom.get("emojis") or []:
+        b = _box4(e.get("box") if isinstance(e, dict) else None)
+        if b is None:
+            continue
+        if b[3] < first.top - 2 or b[1] > first.bottom + 2:
+            continue
+        if b[2] - b[0] + 1 > 3 * em_use:      # 比三个字还宽 ⇒ 不是单个表情
+            continue
+        lo = max(0, b[0] - x0)
+        hi = min(patch.shape[1], b[2] - x0 + 1)
+        if hi > lo:
+            exclude_cols[lo:hi] = True
+    for seg in body_segs:
+        if seg["sat"] >= config.NAME_EMOJI_SAT_MAX and seg["w"] <= 3 * em_use:
+            lo = max(0, seg["x0"] - x0)
+            hi = min(patch.shape[1], seg["x1"] - x0 + 1)
+            if hi > lo:
+                exclude_cols[lo:hi] = True
+    color = inkmask.text_core_color(
+        patch, ink, cols, rows, exclude_cols=exclude_cols,
+    )
+    # 兜底：新算法只该让颜色**更接近**平台标准色，不该把它改坏。旧口径若离标准色
+    # 更近（典型：淡入帧里文字只剩低对比边缘，新口径把它量成棕色），保留旧值。
+    _palette = platform_style.PLATFORM_COLORS.get(str(platform or ""))
+    if _palette and _palette.get("body"):
+        standard = _palette["body"]
+        old_color = inkmask._core_color_of(patch, ink, cols, rows)
+        if (platform_style.delta_e(color, standard)
+                > platform_style.delta_e(old_color, standard) + 3):
+            color = old_color
+    color = platform_style.snap_color(color, platform, "body")
 
     return BodyRegion(
         text_box=text_box,

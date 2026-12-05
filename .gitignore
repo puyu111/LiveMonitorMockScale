@@ -50,3 +50,23 @@ mock_scale/**/body_measure.json
 docs/save-login-state.html
 docs/sohu-identity-capture-fix.html
 
+
+# 审图服务本地数据（SQLite / 缩略图）
+data/review-service/
+# local env / secrets
+.env
+.env.*
+!.env.example
+
+# rows_mock 产物与最终交付包（含昵称/截图）⇒ 不进 git
+data/rows-mock/
+data/delivery/
+
+# 字体/颜色方案与补图结果含真实昵称截图（示例证据）⇒ 本地文档，不进 git
+mock_scale/docs/补图字体与颜色方案.html
+mock_scale/docs/补图字体与颜色-结果.html
+mock_scale/docs/补图字体与颜色-真图对比.html
+mock_scale/docs/补图结果-2026-10-24抖音.html
+mock_scale/docs/直播数据补图_间距与卡片.html
+mock_scale/docs/快手补图_多样例.html
+mock_scale/docs/四平台字重对照.html

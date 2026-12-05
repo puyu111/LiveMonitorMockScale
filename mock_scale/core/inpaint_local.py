@@ -288,7 +288,13 @@ def region_ink(
     if patch.size == 0:
         return 0
     diff = np.abs(patch.astype(np.int32) - np.array(bg, dtype=np.int32)).max(axis=2)
-    return int((diff > thresh).sum())
+    mask = diff > thresh
+    # 荧光绿是**标注框线**，不是文字；擦除矩形偶尔会贴到框内沿（快手实测），
+    # 把框线算成残余会让本来干净的图恒判 RESIDUAL。绿框不在「要擦的文字」里。
+    p = patch.astype(np.int16)
+    green = ((p[:, :, 1] > 150) & (p[:, :, 1] > p[:, :, 0] + 60)
+             & (p[:, :, 1] > p[:, :, 2] + 60))
+    return int((mask & ~green).sum())
 
 
 def assert_outside_untouched(

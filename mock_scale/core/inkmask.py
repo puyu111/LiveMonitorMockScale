@@ -41,6 +41,7 @@ import cv2
 import numpy as np
 
 import config
+import platform_style
 import platforms
 
 LOGGER = logging.getLogger(__name__)
@@ -840,6 +841,63 @@ def _core_color_of(
     if len(core) == 0:
         core = pixels
     return tuple(int(v) for v in core.mean(axis=0).round())
+
+
+def _is_vivid_green(pixels: np.ndarray) -> np.ndarray:
+    """荧光绿标注框线（及其抗锯齿边）的像素判据。
+
+    与 ``rows/rows_mock.py`` 的 ``green_mask`` 同一口径：G 通道显著高于 R/B。
+    只用来**从取色样本里剔除框线**，不参与定位/擦除。
+    """
+    p = pixels.astype(np.int16)
+    return (p[:, 1] > 150) & (p[:, 1] > p[:, 0] + 60) & (p[:, 1] > p[:, 2] + 60)
+
+
+def text_core_color(
+    patch: np.ndarray,
+    ink: np.ndarray,
+    cols: np.ndarray,
+    rows: Optional[np.ndarray] = None,
+    *,
+    exclude_cols: Optional[np.ndarray] = None,
+) -> tuple[int, int, int]:
+    """**只取文字像素**的主体色：排除 emoji 列 / 荧光绿框线，取核心像素中位数。
+
+    与 :func:`_core_color_of` 的区别有三处（2026-12-05 补图字体/颜色方案）：
+
+    1. ``exclude_cols`` 把 emoji / 徽章 / 绿框所在的列**整列排除**；
+    2. 逐像素再剔一道**荧光绿**（框线抗锯齿的漏网像素）；
+    3. 核心像素（最大通道亮度的前 25%）取**逐通道中位数**，不再取均值 ——
+       均值会被个别 JPEG 色偏/emoji 残留拉走，中位数对它们稳健。
+
+    Args:
+        patch:        ``(H, W, 3)`` RGB。
+        ink:          ``(H, W)`` bool 墨迹。
+        cols:         ``(W,)`` bool，参与取色的列。
+        rows:         ``(H,)`` bool，参与取色的行；None = 不限。
+        exclude_cols: ``(W,)`` bool，额外排除的列（emoji 等）。
+
+    Returns:
+        ``(R, G, B)``；掩码内没有可用的文字像素时退回 ``_core_color_of`` 的口径，
+        仍为空则返回黑色。
+    """
+    mask = ink & cols[None, :]
+    if rows is not None:
+        mask = mask & rows[:, None]
+    if exclude_cols is not None:
+        mask = mask & ~exclude_cols[None, :]
+    pixels = patch[mask]
+    if len(pixels) == 0:
+        return _core_color_of(patch, ink, cols, rows)
+    keep = ~_is_vivid_green(pixels)
+    if keep.any():
+        pixels = pixels[keep]
+    bright = pixels.max(axis=1).astype(np.int32)
+    cutoff = np.percentile(bright, 75)
+    core = pixels[bright >= cutoff]
+    if len(core) == 0:
+        core = pixels
+    return tuple(int(round(v)) for v in np.median(core, axis=0))
 
 
 def _core_color(patch: np.ndarray, ink: np.ndarray, span: tuple[int, int]) -> tuple[int, int, int]:
@@ -1772,6 +1830,37 @@ def find_erase_region(
         slot_local = (segs[name_idx[0]][0], segs[name_idx[-1]][1])
         colon_local = segs[colon_idx]
 
+    # ---- 上游 geom 给了名字窗口时，用「窗口内的饱和列」兜底槽位（只扩不缩）----
+    # ``saturation_run`` 按**列段的平均彩度**认名字。名字首字若与徽章/气泡并成一段，
+    # 该段平均彩度被背景稀释到阈值以下 ⇒ 槽位少掉首字：实测「琳琳大王」只识别出
+    # 「大王」，成品变成「琳琳二哥」。geom 已经把窗口（药丸右沿 → 冒号左沿）量出来了，
+    # 在窗口里按**每一列**的彩度找名字墨迹的左右沿，补回被段平均丢掉的首字/末字。
+    slot_expanded = False
+    if _ov is not None and profile is not None and profile.name_strategy == "saturation_run":
+        _tb, _bb, _cb = g["text_box"], g["badge_box"], g["colon_box"]
+        if _cb is not None:
+            _nx0_abs = max(_tb[0], (_bb[2] + 1) if _bb else _tb[0])
+            _nx1_abs = _cb[0] - 1
+            _nx0 = max(0, _nx0_abs - ix0)
+            _nx1 = min(patch.shape[1] - 1, _nx1_abs - ix0)
+            if _nx1 > _nx0:
+                _chroma = patch.max(axis=2).astype(np.int16) - patch.min(axis=2).astype(np.int16)
+                _sat_cols = (_chroma[:, _nx0 : _nx1 + 1] >= username_sat_min).any(axis=0)
+                _idx = np.nonzero(_sat_cols)[0]
+                if len(_idx):
+                    _left = _nx0 + int(_idx.min())
+                    _right = _nx0 + int(_idx.max())
+                    if _left < slot_local[0] or _right > slot_local[1]:
+                        LOGGER.info(
+                            "槽位按 geom 名字窗口扩到饱和列 [%d-%d]（原 [%d-%d]）",
+                            _left + ix0, _right + ix0,
+                            slot_local[0] + ix0, slot_local[1] + ix0,
+                        )
+                        slot_local = (min(slot_local[0], _left),
+                                      max(slot_local[1], _right))
+                        span = (slot_local[0], segs[colon_idx][1])
+                        slot_expanded = True
+
     # ---- 上下：名字的**字带** + 框里的**行带**（2026-09-30 规格：定位时要把上下量准） ----
     #   ① 字高过去取墨迹蒙版的**极值行**，会被描边内侧的抗锯齿残渣钉到整个内缩框高
     #      （实测 84px vs 本体 ~33px）⇒ 字号算成 88px ⇒ 新名字上下撑出框（bug-166）。
@@ -1793,6 +1882,10 @@ def find_erase_region(
     name_cols_1d = np.zeros(ink.shape[1], dtype=bool)
     for k in name_idx:
         name_cols_1d[segs[k][0] : segs[k][1] + 1] = True
+    if slot_expanded:
+        # 首字与徽章/气泡并段时，``name_idx`` 没包含它；槽位已经扩到饱和列，
+        # 取色/量字带/擦除也要跟着覆盖过去。
+        name_cols_1d[slot_local[0] : slot_local[1] + 1] = True
     name_cols = np.broadcast_to(name_cols_1d[None, :], ink.shape)
     name_ink = ink & name_cols
     name_bands = row_bands(name_ink.sum(axis=1).astype(int), config.GLYPH_ROW_GAP_PX)
@@ -2093,6 +2186,11 @@ def find_erase_region(
         # 整段名字都被判成 emoji（理论上不该发生）⇒ 宁可退回原窗口，也不取「无墨 ⇒ 黑」
         color_cols_1d = name_cols_1d
     text_color = _core_color_of(patch, ink, color_cols_1d, row_keep)
+    # 平台标准色吸附（ΔE ≤ 6 才吸）：白色/浅蓝/灰名被 JPEG 色偏带成
+    # #AADEEE±噪声 时落回标准色；用户自己的等级色/VIP 色离得远，原样保留。
+    text_color = platform_style.snap_color(
+        text_color, profile.key if profile is not None else None, "name"
+    )
     # emoji 只**报告**，不改这里任何几何 —— 擦不擦、跳不跳是调用方的事
     # （批量流程据此跳过整张图，理由见 config.NAME_EMOJI_SAT_MAX）。
     name_emoji = [

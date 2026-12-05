@@ -91,7 +91,7 @@ from collections import Counter, deque
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 import numpy as np
 from PIL import Image
@@ -197,6 +197,7 @@ DEFAULT_COUNT_KEYS: tuple[str, ...] = ("default_count", "each", "每张", "默�
 SOURCE_KEYS: tuple[str, ...] = ("source", "素材", "语料", "root")
 OUT_KEYS: tuple[str, ...] = ("out", "output", "输出")
 PLATFORM_KEYS: tuple[str, ...] = ("platform", "平台")
+EXCLUDE_KEYS: tuple[str, ...] = ("exclude_dirs", "exclude", "排除目录", "排除", "除外")
 
 
 # --------------------------------------------------------------------------
@@ -210,6 +211,11 @@ class Target:
 
     name: str
     count: int
+    exclude_dirs: tuple[str, ...] = ()
+    """不许拿来当底图的素材目录（例如补真实用户时排除其自己的交付目录）。
+
+    目录名按素材树里的原名比对（``<昵称>-<张数>``）。
+    """
 
 
 @dataclass
@@ -251,6 +257,24 @@ def _as_count(value: Any, default: int, where: str) -> int:
     return count
 
 
+def _as_dirs(value: Any, where: str) -> tuple[str, ...]:
+    """把 ``exclude_dirs`` 解析成目录名元组；字符串 / 数组都认。"""
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, (list, tuple)):
+        values = list(value)
+    else:
+        raise ValueError(f"{where} 的排除目录既不是字符串也不是数组：{value!r}")
+    out: list[str] = []
+    for item in values:
+        name = str(item).strip()
+        if name and name not in out:
+            out.append(name)
+    return tuple(out)
+
+
 def _parse_entry(entry: Any, default_count: int, where: str, notes: list[str]) -> Target:
     """名单里的一项 → :class:`Target`。
 
@@ -260,6 +284,7 @@ def _parse_entry(entry: Any, default_count: int, where: str, notes: list[str]) -
     * ``{"name": "张三", "count": 3}`` —— 对象，键名认 ``NAME_KEYS`` / ``COUNT_KEYS``；
     * ``{"张三": 3}``                  —— 单键映射。
     """
+    exclude_src: Any = entry
     if isinstance(entry, str):
         name, raw_count = entry, None
     elif isinstance(entry, dict):
@@ -276,6 +301,7 @@ def _parse_entry(entry: Any, default_count: int, where: str, notes: list[str]) -
                     # {"张三": {"count": 3}} —— 名字在外层、属性在内层
                     name = only_key
                     raw_count = _pick(only_val, COUNT_KEYS)
+                    exclude_src = only_val
                 else:
                     name, raw_count = only_key, only_val
             else:
@@ -294,7 +320,12 @@ def _parse_entry(entry: Any, default_count: int, where: str, notes: list[str]) -
     if "/" in name or "\x00" in name:
         notes.append(f"名字「{name}」里有路径分隔符，已换成「_」（目录名不能带它）")
         name = name.replace("/", "_").replace("\x00", "_")
-    return Target(name=name, count=_as_count(raw_count, default_count, where))
+    raw_exclude = _pick(exclude_src, EXCLUDE_KEYS) if isinstance(exclude_src, dict) else None
+    return Target(
+        name=name,
+        count=_as_count(raw_count, default_count, where),
+        exclude_dirs=_as_dirs(raw_exclude, where),
+    )
 
 
 def _parse_entries(entries: Any, default_count: int, notes: list[str]) -> list[Target]:
@@ -517,7 +548,40 @@ def load_blacklist(platform_key: str) -> dict[str, str]:
     return out
 
 
-def collect_material(root: Path, profile: platforms.PlatformProfile) -> tuple[list[Material], dict[str, int]]:
+def label_allowlist(root: Path, mode: str) -> Optional[set[str]]:
+    """``non_positive`` / ``positive`` → 可作底图的 ``rel`` 集合（all = None）。
+
+    ``prefer_non_positive``：有非正面图就只用它们；一张都没有（交付树只收正面）
+    就回退全部 = ``None``，不要让整条命令因为底图池为空而失败。
+    """
+    if mode == "all":
+        return None
+    path = Path(root) / "manifest.json"
+    if not path.is_file():
+        if mode == "prefer_non_positive":
+            return None
+        raise ValueError(f"--base-labels={mode} 需要 {path}（交付 manifest）")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    allow: set[str] = set()
+    for user in doc.get("users") or []:
+        for image in user.get("images") or []:
+            rel = str(image.get("rel") or "")
+            label = str(image.get("label") or "")
+            positive = label == "正面"
+            if (mode == "positive" and positive) or (mode in ("non_positive", "prefer_non_positive") and label and not positive):
+                allow.add(rel)
+    if mode == "prefer_non_positive":
+        return allow or None
+    if not allow:
+        raise ValueError(f"--base-labels={mode} 在 {path} 里一张可用的底图都没有")
+    return allow
+
+
+def collect_material(
+    root: Path,
+    profile: platforms.PlatformProfile,
+    allowed_rels: Optional[set[str]] = None,
+) -> tuple[list[Material], dict[str, int]]:
     """扫素材目录，返回 ``(素材列表, 计数)``。
 
     认两种形态：
@@ -538,7 +602,7 @@ def collect_material(root: Path, profile: platforms.PlatformProfile) -> tuple[li
         raise NotADirectoryError(f"素材根目录不存在或不是目录：{root}")
 
     blacklist = load_blacklist(profile.key)
-    counts = {"scanned": 0, "skip_pure_en": 0, "flat": 0, "blacklist": 0}
+    counts = {"scanned": 0, "skip_pure_en": 0, "flat": 0, "blacklist": 0, "label_skip": 0}
     out: list[Material] = []
     subdirs = sorted(p for p in root.iterdir() if p.is_dir())
 
@@ -549,7 +613,10 @@ def collect_material(root: Path, profile: platforms.PlatformProfile) -> tuple[li
         )
 
     def keep(user_dir: str, img: Path) -> bool:
-        """黑名单闸：命中就计数并丢掉（返回 ``False``）。"""
+        """标签闸 + 黑名单闸：命中就计数并丢掉（返回 ``False``）。"""
+        if allowed_rels is not None and f"{user_dir}/{img.name}" not in allowed_rels:
+            counts["label_skip"] += 1
+            return False
         hit = blacklist.get(f"{user_dir}/{img.name}")
         if not hit:
             return True
@@ -782,9 +849,9 @@ class Slot:
 
 
 @functools.lru_cache(maxsize=8192)
-def _name_width(name: str, font_size: int) -> int:
+def _name_width(name: str, font_size: int, weight: str | None = None) -> int:
     """名字在给定字号下的墨迹宽度。缓存 —— 打分时每个「名字 × 素材」都要问一次。"""
-    return draw_text.measure_ink(name, draw_text.load_font(font_size))[0]
+    return draw_text.measure_ink(name, draw_text.load_font(font_size, weight))[0]
 
 
 def fits_exactly(cand: Candidate, name: str, font_size: int = 0) -> bool:
@@ -863,6 +930,7 @@ def plan_round(
     dir_use: dict[str, int],
     rng: random.Random,
     font_size: int = 0,
+    exclude_dirs: Mapping[str, set[str]] | None = None,
 ) -> list[tuple[Slot, Candidate]]:
     """给这一轮的槽位各挑一张素材。
 
@@ -873,8 +941,12 @@ def plan_round(
     * **同一轮里一张素材只用一次**，且挑完立刻把它的目录计数 +1 —— 于是同一个人的
       几张会落到不同人的素材上（这是「不重复」的第 2 条规则落地的地方）。
 
+    ``exclude_dirs[名字]`` 里的素材目录对该名字不可用（例如真实用户补图时不许拿
+    自己的交付图当底图）。
+
     素材不够时放宽到「复用最少的那张」，一个槽位都不空着；能挑出几张就返回几张。
     """
+    exclude_dirs = exclude_dirs or {}
     remaining = list(pool)
     ordered = sorted(
         slots, key=lambda s: (-_name_width(s.name, REF_FONT_SIZE), s.name, s.index)
@@ -882,16 +954,19 @@ def plan_round(
     picks: list[tuple[Slot, Candidate]] = []
     for slot in ordered:
         burnt = blocked.get(slot.name, set())
+        excluded = exclude_dirs.get(slot.name, set())
         # **只挑「名字正好放得下」的**（`fits_exactly`）：放不下就不出片 ——
         # 「名字逐字原样」比「凑够张数」重要（用户 2026-09-30 规格：截断/补字的不计入张数）。
         cands = [
             c for c in remaining
-            if c.reuse == 0 and c.path not in burnt and fits_exactly(c, slot.name, font_size)
+            if c.reuse == 0 and c.path not in burnt and c.user_dir not in excluded
+            and fits_exactly(c, slot.name, font_size)
         ]
         if not cands:  # 没用过的挑完了：退一步，允许复用（复用次数如实上报）
             cands = [
                 c for c in remaining
-                if c.path not in burnt and fits_exactly(c, slot.name, font_size)
+                if c.path not in burnt and c.user_dir not in excluded
+                and fits_exactly(c, slot.name, font_size)
             ]
         if not cands:
             continue  # 这一轮没有放得下的素材 ⇒ 留到下一轮（多量一批素材再看）
@@ -1366,6 +1441,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--out", type=Path, default=None, help="输出根目录，默认 outputs/produce_<时间戳>")
     p.add_argument(
+        "--base-labels", choices=("all", "non_positive", "prefer_non_positive", "positive"), default=None,
+        help="只从指定评价标签的底图出片（补真实用户 mock 正文用 prefer_non_positive："
+             "有非正面图就只用它们，一张都没有就回退全部；默认 all）",
+    )
+    p.add_argument(
         "--platform", default=None,
         help="平台 profile（auto = 从素材路径判定，默认）。抖音走「按颜色认名字」，"
              "视频号/微博走「按冒号定位」，见 platforms.py",
@@ -1427,6 +1507,7 @@ def build_parser() -> argparse.ArgumentParser:
 DEFAULTS: dict = {
     "names": None,          # 名单 JSON 的路径（等价于位置参数 spec）
     "source": None, "out": None,
+    "base_labels": "all",
     "platform": "auto",
     "fit": "clip",
     "format": "jpg",
@@ -1511,8 +1592,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
 
     try:
-        material, counts = collect_material(source_root, profile)
-    except (NotADirectoryError, ValueError) as exc:
+        allowed_rels = label_allowlist(source_root, args.base_labels)
+        material, counts = collect_material(source_root, profile, allowed_rels)
+    except (NotADirectoryError, ValueError, json.JSONDecodeError) as exc:
         LOGGER.error("%s", exc)
         return 2
 
@@ -1585,6 +1667,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     这样同一个名字跨素材**大小一致**，而且不会去参考某张图里 emoji 的高度（见 FONT_SIZE_AUTO）。
     """
 
+    exclude_by_name = {
+        t.name: set(t.exclude_dirs) for t in targets if t.exclude_dirs
+    }
+    if exclude_by_name:
+        LOGGER.info(
+            "排除底图目录：%s",
+            "、".join(f"{name}←{len(dirs)} 个目录" for name, dirs in sorted(exclude_by_name.items())),
+        )
+
     for round_no in range(1, MAX_ROUNDS + 1):
         if not pending:
             break
@@ -1628,7 +1719,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     "被非文字元素撑大的少数张不再影响字号）",
                     pinned_font, max(height_hist.items(), key=lambda kv: (kv[1], kv[0]))[0], len(pool),
                 )
-        picks = plan_round(pending, pool, blocked, dir_use, rng, pinned_font)
+        picks = plan_round(pending, pool, blocked, dir_use, rng, pinned_font, exclude_by_name)
         if not picks:
             LOGGER.error("素材用尽：还剩 %d 个槽位产不出来", len(pending))
             break
@@ -1693,9 +1784,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         refill: list[tuple[Slot, Candidate]] = []
         for slot in sorted(pending, key=lambda s: (s.name, s.index)):
             burnt = blocked.get(slot.name, set())
-            free = [c for c in pool if c.reuse == 0 and c.path not in burnt]
+            excluded = exclude_by_name.get(slot.name, set())
+            free = [
+                c for c in pool
+                if c.reuse == 0 and c.path not in burnt and c.user_dir not in excluded
+            ]
             if not free:
-                free = [c for c in pool if c.path not in burnt]
+                free = [
+                    c for c in pool
+                    if c.path not in burnt and c.user_dir not in excluded
+                ]
             if not free:
                 continue
             best = min(free, key=lambda c: score(c, slot, dir_use, rng, pinned_font))

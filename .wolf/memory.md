@@ -1362,3 +1362,1257 @@
   拉后该文件 md5 与拉前逐字节相同（c97451cb…），`data/` 未动。stash 保留作备份。
 - 其余配置在服务器上仍指工作站路径（旧 /home/puyu/work/data → 新 /run/media/puyu/MyDisk），
   服务器跑批前要按批次实际素材位置替换路径或走 `--video-map`。
+
+## 2026-11-20 · 配置路径统一为 `~/`（不再写 /home/puyu）
+
+- 用户规则：运行配置里**不再写本地绝对路径**，`/home/puyu/...` 一律写 `~/...`
+  （外置盘挂载点 `/run/media/puyu/...` 保留）。
+- 99 份运行配置共 239 处替换：根目录 82 份场次配置、`livepipe/*.json` 6 份、
+  `livepipe/examples/*.json` 4 份、`mock_scale/**/*.config.json` 5 份、
+  `mock_scale/mock/names/*.json` 9 份。
+- `mock_scale/core/runconfig.py` 的 `path()` 增加 `expanduser()`：之前 `~/` 会被
+  当成相对路径拼到工程根（会产生 `.../mock_scale/~/...`）。
+- 未改历史记录：`livepipe/docs/**` 报告、`mock_scale/eval/` 基线、`.wolf/` 日志。
+- 验证：全部 JSON/JSONC 可解析；`python3 -m livepipe check 10-25...` 通过且路径展开
+  回 `/home/puyu/...`；`runconfig.path('~/x')` 展开正确。
+
+## 2026-11-20 · ~/脚本/ssh 同步 `~/` 约定
+
+- `upload_livepipe_ssh.py`：去掉了「路径用了 ~ 不改写」的提前跳过——`~/…` 先
+  `expanduser` 再按绝对路径映射，映射键仍是原字符串，远程 JSON 里不留 `~`。
+- `batch_local.py` 默认值、`batch_remote.py` 默认值与 `local_out_root`/`local_root`
+  读入后统一展开；`local_target()` 对 root 也做 expanduser。
+- 12 份配置 + README 共 36 处 `/home/puyu/` → `~/`；`batch_jobs.p2test.json` 与 README
+  的 `oss_results_root` 补上漏掉的 `web/1` 前缀。
+- `ssh_upload.example.json` 里原来存着与真实配置相同的 root 密码，已改成 `CHANGE_ME`；
+  真实配置的密码**三台服务器还共用同一个**，建议尽快换密钥登录。
+- 自检：upload selftest 全过；batch_local/remote selftest 有两处**改动前就过时**的断言
+  （绝对 `output.dir` 落点、`out_dir`→`remote_out` 改名）失败，与本次改动无关。
+
+## 2026-11-20 · 腾讯文档「视频统计」9 月以来撞库数据复核
+
+- 独立 Chrome（`~/.chrome-claude`，9333）用 `SpreadsheetApp.workbook...getCellDataAtPosition`
+  整表读取，核对 09-05～10-31 撞库列（H/I/J/L/O）。未改文档。
+- 主要问题：09-07 三行（76–78）是旧一轮结果（I 21/19/20、J 133/357/377；现应为
+  上午16下午17 等、646/747/881）；09-09 三行缺下午（18·323 / 10·124 / 19·179）；
+  09-06 快手 J=238 误抄 O（应 51）；09-05 风云A9L 88/89 的 O 互换（643↔793）。
+- 少量差：09-05 J 475→443、96→95；09-06 278→280；09-08 656/469→660/488、397→398。
+- 09-30～10-06 与 10.31 全部一致；09-22 的 I 与 segs 口径完全吻合，J 为分摊值（合计少约 5%）。
+- 10-05/10-06 的 145–148 行「直播名称」与「平台」错位；10-20 创新大会主名单撞库未填；
+  10-24/25 探秘局未 parse；09-06 上午抖音 0/20 命中待核查（疑似素材不是同一场）。
+
+## 2026-11-20 · 奇瑞创新大会 10.20/10.21 配置（22 份）
+
+- 先 `fusermount3 -u ~/oss-bucket` 再重挂 goofys（`--endpoint http://oss-cn-beijing.aliyuncs.com
+  --subdomain static-cantotimes-com`），挂载断开的 ENOTCONN 状态恢复。
+- 百度盘 `/直播录屏/10.20上午|10.20下午|10.21` 下的平台/账号/分段全部列出；10.20 两场已
+  全量落 OSS（172.9GB），10.21 只落了抖音（风云 _1..2、QQ 全套、奇瑞汽车全套）。
+- 抽每账号 35% 处一帧，用 livepipe 的 RapidOCR 量行距/左沿：
+  - 抖音 590×1280 均为 43.8 档（奇瑞集团/汽车电子/下午三个账号/10.21 三个账号）；
+  - 视频号手机 590/592×1280 为 41.5 档（奇瑞QQ/奇瑞集团/下午奇瑞QQ/奇瑞汽车）；
+  - 视频号风云（上午）888×1920 = 62.5 / x_text 96 / rect [0,1030,888,1740]；
+  - 视频号奇瑞汽车（上午）800×1280 是紧凑档：行距 32.5、x_text≈20、无独立徽章列；
+  - 微博 590×1280 沿用 09-22 模板（39.2/24）；720×1560 行距≈40、x_text≈35；
+    750×1334 行距≈52、x_text≈33；两档开启自标定。
+- 数据问题两条：① 10.20下午/视频号/风云新能源 与 抖音/风云新能源 首 1MB md5 相同，
+  内容就是抖音 UI（配置里已按 douyin_app 写并标 ⚠）；② 10.20上午/微博/风云新能源 画面
+  顶栏账号是「奇瑞汽车 1.8万观看」，目录名与内容不符（配置头部已标）。
+- 22 份全部 `livepipe check`：18 份通过；10.21 抖音风云与 3 个视频号账号因素材未下载失败，
+  已后台 `oss_download.py baidu --resume` 补齐 4 个目录。
+
+## 2026-11-20 · 配置路径全部改 OSS（用户纠正）
+
+- 用户指出配置产物不该落本地外置盘：「以后配置都是oss」。22 份配置的
+  `base_dir` → `~/oss-bucket/web/1/奇瑞汽车/直播看管/直播产生结果`，
+  `output.dir`/`collect.out` 全部改到该前缀下。
+- 三张表情表（douyin 220 / wechat 113 / weibo 347 个文件，共 14.9MB）用 oss2 原生
+  `put_object_from_file`（16 线程）上传到 `直播产生结果/out/<平台>_emoji/`；
+  配置里 build 全部关掉，避免每次跑批重建。
+- 重新 `livepipe check`：仍是 18 通过、4 份等 10.21 视频号素材下载。
+
+## 2026-11-20 · 「视频统计」09-05 空白格原因
+
+- 用户问 09-05 瑞虎9长测三行为什么有的格没填。表头实读列口径：I=总用户名单数、
+  J=撞库命中用户、K=撞库命中用户张数、L=奇瑞安排人数、M=可用名单数、P=3张截图、
+  Q=公式要求截图数。
+- I71 抖音应为 1062、I73 快手应为 60（`09-05_猎鹰智驾_上午/matches.json` 的
+  accounts_count，之前只是漏填）。
+- I72/J72/K72 视频号：09-05 名单 CSV 只有抖音/快手列，matches.json 的 skipped 为
+  「名单里没有该平台的人名」，整平台未跑撞库；09-06 视频号（row 75）同理。
+  09-05 风云A9L：row 89 抖音 accounts_count=1095、matched_count=0（最近相似度
+  0.25–0.33，昵称打码）；row 90 视频号同样无名单列被 skip。
+- 重要索引纠错：`getCellDataAtPosition(r,c)` 是 0-based（(0,0)=A1「序号」），
+  名称框/Excel 地址是 1-based；之前 cerebrum 写反，已修正。
+- Tencent 文档的自动写回被权限分类器拦截，未修改文档。
+
+## 2026-11-20 · ~/脚本/ssh 改 direct/OSS 队列
+
+- 用户要求：线上服务器任务重新分配；本地任务改到 `puyu@192.168.31.254`；
+  结果不再回传本地而写 OSS；视频走 OSS、不再上传视频。
+- `batch_remote.py` 新增 direct：`Task.direct`（默认 transfer=false）、`upload_json`、
+  `expand_remote`（远端 home 展开 `~`）、`direct_runsh`（conda 激活 + 仓库内
+  `python -m livepipe run`）、`ensure_direct_env`（只传配置 JSON）。`--status` 只读。
+- 四个队列：work1 4 任务 / work2 5 / work3 7 / home（192.168.31.254）4；
+  20/22 入队，微博风云与 10-20 下午视频号风云暂缓（数据问题）。
+- 只读体检：三台服务器都没有 `~/oss-bucket` 挂载；work1 有 goofys 缺 AWS 凭据，
+  work2/3 两者都缺。尝试补凭据+挂载被权限分类器拦截，未强推。
+
+## 2026-11-20 · OSS 挂载补齐（三台 Linux + Mac）
+
+- 三台 Linux：用 `ssh_key` 登录，`install -d -m700 /root/.aws` + 本机
+  `~/.aws/credentials`（scp，600），work2/3 再传本机 `~/goofys`；`pkill -x goofys`
+  后 `nohup /root/goofys --endpoint http://oss-cn-beijing.aliyuncs.com
+  --subdomain static-cantotimes-com /root/oss-bucket &`。三台 MOUNTED，
+  可列 `/root/oss-bucket/web/1/奇瑞汽车/直播看管/直播录屏/10.20上午`。
+  ⚠ 当初 `pkill -f 'goofys.*oss-bucket'` 会把执行命令的 bash 自己杀掉，挂载没起来；
+  改用 `pkill -x goofys`。
+- Mac 192.168.31.254：macOS 27.2.1，HOME=/Users/evan，仓库 `~/github/LiveMonitorMockScale`，
+  conda base 在 `/opt/homebrew/Caskroom/miniforge`，`vlx` 依赖 OK。装 rclone 1.76；
+  `rclone config create oss s3 provider Alibaba ... endpoint oss-cn-beijing...`；
+  `rclone serve webdav oss:static-cantotimes-com --addr 127.0.0.1:18080` +
+  `mount_webdav http://127.0.0.1:18080 ~/oss-bucket` 成功（stat 可用）。
+  但 SSH 会话 `ls`/`python listdir`/`mkdir` 一律 `Operation not permitted`（root 也如此），
+  NFS（rclone nfsmount）同样；这是 macOS 对非 GUI 会话网络卷的限制。home 队列暂不能真跑。
+
+## 2026-11-22 · 五个新场次配置（百度远程抽帧）
+
+- 用户贴出百度 `/直播录屏` 列表，要求「配置对应的 json」：5 个新目录
+  （CTCC 瑞虎8 泉州站 11.8-9、双11 瑞虎 11.10-12、风云T7 11.10/11.12（含一份 (1) 重复）、
+  瑞虎9 猎鹰700 长测 11.17-19），合计 109 个视频 ≈307GB，全部只在百度盘。
+- 新增 27 份配置（仓库根），`input.videos` 指向 OSS 目标前缀（`livepipe check` 需要先入库）；
+  版式用「bypy PCS Range + 本地 HTTP 代理 + ffmpeg/ffprobe」远程实测，并用 45s 切片
+  真跑 parse 验证（快手三档 / 抖音标准+大字号 / 视频号各一组）。
+- 尾部两帧 OCR 判活：双11 11.10、T7 11.11、T7 11.12 抖音仍在直播；其余末段结束在
+  「直播已结束」页（猎鹰700 11.18 视频号录到了微信主界面），配置头已标裁尾。
+- 详细数字与跑法见 `.wolf/STATUS.md` 2026-11-22 条；`.wolf/anatomy.md` 已登记 27 份文件。
+
+## 2026-11-23 · 10-20 视频号奇瑞汽车 collect 失败（wechat_compact 漏登记）
+
+- 现场：队列 2 的「10-20上午奇瑞创新大会_视频号奇瑞汽车」跑满 4h29m 后 collect 报
+  「seg1 下找不到导出目录（期望 seg1/视频号/all_users_正面_1张以上/manifest.json）」。
+  parse/filter/qualify/export 全部成功（2276 条评论 → 78 账号 / 1045 图，export 4942s）。
+- 根因：800×1280 紧凑版式新起的档案名 `wechat_compact` 没登记进 PLATFORM_CN（与
+  2026-11-15 kuaishou_large 同类）；export 把目录建成 `seg1/wechat_compact/…`，
+  配置 `collect.platform_dir=视频号` ⇒ 找不到。
+- 修复：三处映射补 `wechat_compact→视频号`（export/verify 的 PLATFORM_CN + list_match 的
+  PLATFORM_LABELS），export 自检加断言；三份 selftest 58/36/118 全过；work2 仓库同步这 4 个文件。
+- 盘面：goofys 上目录 `mv` 报 Argument list too long，逐条 mv 被权限分类器拦；
+  `cp -a` 把导出树复制到 `seg1/视频号/`（80 项）后 `run <json> --only collect` 重建交付树
+  → 78 账号 / 1045 图，manifest.platform_dir=视频号；`livepipe verify` 0 错误 1 警告（无 ffprobe）。
+- 旧目录 `seg1/wechat_compact/` 仍在 OSS，待清理；17:31 用户又发了全量 `--retry-failed`
+  （已在跑，代码修复后这次能过 collect；会重跑 export≈1.4h 并覆盖同一交付树）。
+
+## 2026-11-23 · 奇瑞创新大会 10.22/10.23/10.24 配置（18 份）
+
+- 用户贴出百度 `/直播录屏` 列表里新出现的 `10.22`~`10.25` 目录并说「配置json」；
+  同 2026-11-22 的做法：先 bypy 递归列目录、建 inventory，再用 PCS Range 代理远程抽帧
+  （每账号首段 t=900 一帧 + 末段 -20s/-4s 两帧）实测版式和尾部状态。
+- 结构：10.22/10.23/10.24 各 3 个抖音账号 + 3 个视频号账号；10.25 只有 `1/` 两个文件，
+  与 `奇瑞探秘局/10.25/下午/` 逐字节相同 ⇒ 不建新配置（已有 `10-25奇瑞探秘局_视频号.json`）；
+  `10.24/视频号/奇瑞探秘局/{1,2}` 同样与 `奇瑞探秘局/10.24/{上午,下午}` 重复。
+- 共 18 份新配置（仓库根），输入指 OSS `直播录屏/<日>/<平台>/<账号>/`，输出指
+  `直播产生结果/2026-10-22|23|24奇瑞全球创新大会/<平台>/<账号>`（与 10-20/10-21 同契约）。
+- 版式（2026-11-23 远程实测 + RapidOCR）：
+  - 抖音 QQ/奇瑞汽车 590×1280：43.8 / x_text 86 / badge 74 / rect [0,672,590,1196]；
+  - 抖音 风云新能源 **616×1280**：46.0 / x_text 86 / rect [0,672,616,1196]（打码昵称，
+    account_key=nickname_level_if_masked）；
+  - 视频号 41.5 / x_text 64 / badge 46 / rect [0,650,<590|592>,1190]；奇瑞汽车是 592 宽。
+- 真实 60s 切片 parse：抖音 590 8 条 / 抖音 616 10 条（打码名+等级读对）/ 视频号 592 5 条；
+  视频号 590 选的 t=900 窗口只有系统行，t=2400 复测 1 条 `LxF：[强]`，版式本身正常。
+- 尾部：16/18 个末段两帧都是「直播已结束」推荐页（配置头标「跑前裁尾」，overlay/skip 已补
+  `直播已结束|推荐直播|主播推荐的更多商品|…`）；10.23 wxQQ 末尾仍在直播、10.24 wx风云最后 ~20s 结束。
+- 广告气泡 OCR 变体 `户告：GE改容2026奇瑞全球创新大会` 因带冒号绕过 overlay，仍会进
+  comments，但含「奇瑞」被 filter.exclude_keywords 挡住（交付无影响）。
+- 校验：18 份 `livepipe.config.load(check_videos=False)` 全过、段数=面板数；素材尚未入库 OSS，
+  `livepipe check` 报视频不存在（预期）。
+- 顺带修复：goofys 挂载 ENOTCONN 导致配置加载抛 OSError；`fusermount3 -uz` + 重挂后恢复
+  （已记 buglog）。
+
+## 2026-11-25 · `【内部】账号清单 (1).xlsx` 拆分 + 映射配置
+
+- 新增 `撞库名单/split_internal_lists.py`，自动拆 33 个 sheet（31 天）→ 57 个场次 × 平台块（其中 11.17–19 按渠道 小刘/时仪 分开） / 4009 个名字。
+  与旧 `split_account_lists.py`（手写坐标）并存：旧脚本只吃渠道表，新脚本按表头自动发现。
+- 版式坑：表头列是 A/C/E（不是 B/C/D）；9.14 视频号 C+E 同账号要合并；11.12 左右并排两场
+  （A–E 双11瑞虎 / I–K 风云T7）按空列间隔 ≥2 切组；10.20 一天 4 段（抖音/视频号/微博/央视财经），
+  段标题形如 `抖音 · 8.-12:30`；(关闭弹幕) 是下一块的小标题。
+- 映射：151/158 个 平台×账号 条目匹配到运行配置；7 个 null 都是合理的：10-05 无配置、
+  10-20 央视财经 `客户要求无需录屏`、11-10 风云T7 只有 11-11/11-12 的配置。
+- 校验：所有名单能被 `livepipe.tools.list_match.sources.read_name_list` 读取（csv 多平台 / txt 单平台）；
+  引用到的 96 份配置与全部名单文件存在性检查通过；抽取结果里没有表头/网盘链接等脏名字。
+
+## 2026-11-25 · 撞库任务调度器 `撞库名单/match_scheduler.py`
+
+- 输入：`撞库名单/内部名单/**/*.txt`（每块一个平台）；输出：`直播评论整理_v1(1).xlsx` 的
+  I 总用户名单数 / J 撞库命中用户 / K 撞库命中用户张数 / M 可用名单数。
+- 指标口径：I=`matches.json.accounts_count`；J=`matched_count`；K=`命中明细.csv` 里
+  交付命中账号「图数」按 `(交付树, 账号目录)` 去重求和（与 `标记图/<平台>/` 张数逐一对上，
+  实测 908=908，所以默认 `--no-images --no-html`，避免几十 GB 拷贝）；M=交付树
+  `manifest.json → counts.users`。
+- 行定位：先按「日期+平台」找；多行时按账号 token 打分（如 `奇瑞汽车`+`共创` 命中 156 行，
+  电子旗舰店 157）。10-20 的 8 行 per-account 全部落对。
+- 同行多 txt 汇总：I 按树去重、J 取命中名单并集、K 按 (树,账号) 去重、M 按树去重求和。
+- 首次全量：157 job → 52 可跑 / 89 blocked（外置盘 `/run/media` 未挂）/ 9 缺交付树 /
+  7 无配置；写入 124 格（备份 `直播评论整理_v1(1).xlsx.bak-20261125-112224`）。
+- 未填：208（11-10 风云T7 抖音，无配置）、209/214/217/218（对应任务正在重跑，树未生成）——
+  等重跑完成后再跑一次调度器即可（manifest mtime 变了会自动重算）。
+
+## 2026-11-26 · oss_download 续传在 goofys 上的 Errno 95
+
+- 根因：goofys 不能对已存在对象再写（r+b/a+b → EOPNOTSUPP），`--resume` 续写 `.part` 必失败。
+- 修复：`_baidu_stream` 捕获 95/ENOTSUP/EINVAL，删掉该 `.part` 从 0 重下当前文件；
+  已完成文件仍跳过。stub 流 + 真实挂载点验证通过。
+- 10.22/23/24 分别 32/38、16/41、17/41 已完成，重跑原命令即可续完。
+- 另发现 `/home/puyu/oss-bucket` 上有两个 goofys 进程（重复 mount），空闲时需清理。
+
+## 2026-11-26 · 队列补齐（69/69 全入队）
+
+- 用户要求「仓库里配置了 json 的任务，队列没有的都追加任务」：把最后 2 份未入队配置
+  （`10-20上午…微博风云新能源`、`10-20下午…视频号风云新能源`）追加到 `batch_jobs1.json` 末尾，
+  direct/transfer=false。原先的「暂不排队」注释改成数据问题说明。
+- 复核：两份配置 `livepipe.config.load(check_videos=False)` 通过、视频在 OSS 存在；
+  视频号风云素材与抖音风云 md5 仍逐字节相同（未换片）。
+- 池 worker 的 tasks/pool_members 只在启动时加载一次，追加的任务需重启 worker 才会认领。
+
+## 2026-11-26 · 池重启后的现场（10.22–10.24 开跑、work1 挂死、collect 补丁）
+
+- 池重启后领取正常：10-23 抖音三份在队 3、视频号三份在队 4；10-22/10-24 也在跑。
+  缺素材的任务秒失败（rc=1「input.videos 里的文件不存在」），便宜，补完重跑即可。
+- work1 的 goofys 挂死：`timeout ls /root/oss-bucket/web/1` rc=124 + 多个 D 进程；
+  其它五台正常。判定机器健康先看 OSS 挂载，别只看 SSH/内存。
+- `collect.py` 零合格用户补 `dst_root.mkdir(...)`（本地已改，六台待同步）。
+
+## 2026-11-26 · collect 补丁上六台 + work1 复工
+
+- collect.py 补丁 scp 到六台，md5 f86fa478… 与本地一致；正在跑的任务下个进程起生效。
+- work1：fusermount3 -uz → 精确 kill 旧 goofys → 内网 endpoint 重挂，ls/读素材正常，
+  D 状态进程全部退出。教训：pkill -f '^/root/goofys' 会把新实例一起杀掉（命令行相同）。
+- 队列 1 worker 因启动自检「没有挂载」自行退出过，重挂后 ./pool_run.sh batch_jobs1.json 重拉，
+  先重跑 10-21 抖音风云新能源（rc=-15），随后 10-22×3、10-24 探秘局、微博/视频号风云。
+
+## 2026-11-27 · 解析提速取证（并行 OCR 上限）
+
+- 207 段远程 summary：抖音 214 模板中位 6.93 s/帧、视频号 109 模板 3.23、快手 0 模板
+  1.38；合计 306,142 帧 / 380.7 主机小时。单帧大头是表情模板匹配（抖音约 80%），OCR
+  本体约 20%。
+- 并行 OCR 的 Amdahl 上限：抖音 1.25×、视频号 1.75×；2 核机实际≈0，不建议做。
+- 同机多任务并发实测总吞吐 1.17/1.18/0.98/1.13×（1/3/4/5 任务），不提速；max_tasks=1。
+- 快手 0 模板是表情表缺失的降级（日志明确跳过），不是真提速；要纯表情评论先补表。
+- 报告 `reports/ocr-speed/index.html`；Artifact 发布因本会话 ANTHROPIC_AUTH_TOKEN 不可用。
+
+## 2026-11-27 · 帧级多进程方案（方案，不改代码）
+
+- 用户要求把方案按原报告的样式并进 `reports/ocr-speed/index.html`：新增 §「整帧并行：16 核 1.62×，
+  2 核仍无收益」，同步首页 KPI、结论 04、「怎么提速」表与页脚；独立版
+  `livepipe/docs/frame-workers-plan.html` 保留（同源数字）。报告用 headless Chrome 渲染核对过版式。
+- 本机 16 核实测：45 s 抖音切片（590×1280、214 模板、10 帧）
+  1/2/4/8 worker 墙钟 42.1 / 32.6 / 27.4 / 26.0 s（1.29/1.54/1.62×；稳态 1.79×），
+  rows.jsonl SHA256 四档一致（8e5d2103…）。
+- 关键解释：串行时 OCR 阶段已用约 12 核（关表情 5 帧 USER 68.3 s / 墙钟 5.76 s），表情阶段约 1.4 核；
+  帧级并行只能填表情阶段的空核，16 核天花板 1.6–1.8×，不是 worker 数。
+- 对照：emoji_workers=4 单任务 5 帧 22.88 → 17.15 s（1.33×），且不加进程内存。
+- 内存：父 155 MB，每 worker 149–191 MB；4 worker ≈0.8 GB。启动开销每档 2–3 s（spawn + 模型加载）。
+- 决策：线上六台 2 vCPU 保持 frame_workers=1（与并发实测 1.17/1.18/0.98/1.13× 同构）；
+  优先级 表情 > 加机器 > 帧级多进程 > 并行 OCR。
+- 原型（--frame-workers）已在工作区未提交；本次没有改任何代码。
+
+## 2026-11-27 · 行级颜色预筛验证（完整录屏 / 非纯色背景）
+
+- 用户要求验证行级颜色预筛，并专门测非纯色背景。结论：**固定阈值不可行**，不实现。
+  结果已写入 `reports/ocr-speed/index.html` 的 §「行级颜色预筛：小切片骗了我们」，提速表第 3 行改为已验伪。
+- 方法：12 段完整录屏（评论区压在视频画面上）+ 同帧现场重扫标签：170 条命名表情行、19 条只有未知 `?`、946 条非表情行。
+  特征 0.3–0.7 ms/行，扫描 57–254 ms/行。
+- 数据：`colour>=25` 在 45 s 亮切片零漏检跳 67%，完整录屏漏 23/109（21%）；零漏检全局
+  `colour>=11.5` 跳 34%、`sat_px>=1` 跳 24%；按段前 20% 校准跳 50% 但漏 1/109，且无校准样本的段无收益。
+- 根因：非纯色背景把颜色统计拉满；表情相对整行很小（命名表情最小 sat_px=132）；段间最小 colour 11.5–59.8 差 5 倍。
+- ⚠ 坑：暂存批次旧 rows 与现存视频大面积不对应（某段 50 条旧表情行只有 1/50 在当前帧复现）⇒
+  以后评估一律同帧重扫，不拿旧 rows 当标签。
+- 表情阶段真正的杠杆：缩小模板表 / 按需关闭 / emoji_workers；预筛最多只能作为「按段校准 + 命名表情」的实验。
+
+## 2026-11-27 · 3 级表情模板表（方案 + 实测）
+
+- 用户要求「缩小模板表，再查剩余表，做 3 级表，写方案并测试」。已写入 `reports/ocr-speed/index.html`
+  §「3 级模板表：16 个模板门控，全表确认」。
+- 语料：29 份 rows.jsonl / 258,936 行 / 10,183 条命名表情行，只有 25 个 token。Top-8 覆盖 94.8%，
+  Top-16 99.7%，Top-24 100%；按表源 Top-16 覆盖 100% 的整行（Top-8 整行漏 1.4%/0.6%/3.0%）。
+- 方案：L1 Top-8、L2 9–16（合并成 16 模板快扫）、L3 全表；快扫空 ⇒ 无表情；快扫命中 ⇒ 全表重扫确认，
+  采用全表结果。不能直接用子集结果（NMS/计数/未知/误报都会变）。
+- 测试（大样本）：12 段、**24,063 行**现场重扫（918 命名表情行 / 106 未知 ? / 23,039 负行）。
+  Top-16 触发 4.22%，918/918 命名行最终结果与全表一致、0 漏（95% 上界 0.33%），误触发 0/23,039，
+  未知 ? 保留 98/106；Top-8 漏 4/918（[机智]/[社会社会]/[优秀]×2）。
+- 成本：受控 48 行基准 8/16/24/32/全表 = 4.3/11.6/15.0/20.4/124.3 ms/行；
+  Top-16+确认 = 11.6 + 4.22%×124.3 = 16.8 ms/行（表情阶段 7.4×）；整帧抖音约 3.2×、视频号 2.0×。
+  另一次 1,135 行生产分布单遍 19.3 ms（5.2×），规划取 5×。报告已补「代价 vs 速度」表。
+- 唯一行为变化：只有未知 `?` 的行（24,063 行里 106 条，Top-16 保留 98 条、跳过 8 条，约占全量行 0.03%）。
+- 压力测试（Global Top-16，50/30/20 组合 20,000 行）：common 0/918；rare 真实有效只有 9 条（[看]），
+  9/9 快扫空（100%，95% CI 70–100%）；整体约 30.0%（若 30% 指 50% 表情行中的比例则约 15%）。
+  全语料 84 条 Global Top-16 外稀有行，多数与现存视频不对应；合成稀有模板 60 个只有 34 个全表可检出、
+  快扫命中 0/60。结论：按平台 Top-16 安全；Global Top-16 遇 30% 稀有会大量漏。
+- **决策（2026-11-27）：方案保留，未来再开发。** 当前生产继续用完整模板表，不新增代码、
+  不改 parse 配置、不上线；报告 §3 级模板表作为未来实施依据。
+- 落地：`emoji-tiers.json` 按表源存 L1/L2，周期重建；`parse.emoji_tiers` 默认关；验收命名表情行 100% 一致。
+
+## 2026-11-27 · 审图服务方案（图片走 CDN，HTML）
+
+- 用户要求「搭建审图服务、图片走 CDN，参考 `/home/puyu/github/image_looking`，写 HTML 方案：
+  简洁明了、图文结合、具体例子、真实数据」。已产出 `reports/review-service/index.html`（300 KiB，
+  自包含：架构 SVG + 5 张真实缩略图 UI 示意 + 1 张真实交付图 + 实测柱状图）。
+- 参考实现：image_looking 是单机 FastAPI + 静态页（`main.py` 156 行 / `scanner.py` 119 行 /
+  `paths.py` 58 行），内存 `current_root`，默认 127.0.0.1，图片/文件夹永久删除。
+- 真实规模：两个批次合并交付 **16,015 张 / 738 账号 / 2.58 GiB**（中位数 17 张/账号，最多 137）；
+  seg 中间目录另存 16,015 张（同 sha256），全部 jpg 127,273 张 / 22.6 GiB。
+  撞库标记图 14,875 文件 / 13,690 唯一，13,425（98%）与交付图重复；全部唯一 16,280 张。
+- 缩略图实测（随机 60 张交付图，590×1280，原图均值 171.2 KB）：w240 WebP q78 **20.2 KB（-88%）**、
+  w240 JPEG 26.8 KB、w280 34.3 KB、w360 WebP 39.1 KB、w360 JPEG 50.9 KB；w720 反而 156.9 KB
+  （原图宽仅 590）。样例账号 `幸福人生-5` 的 5 张：原图 105–123 KB，缩略图 11.9–14.8 KB。
+- 方案：sha256 内容寻址键 `review/<批次>/<前两位>/<sha256>.jpg`；私有桶 + CDN URL 鉴权 A（30 分钟）；
+  应用只返回 JSON/签名 URL；审核进 SQLite（按 sha256），不通过=下架；双审 10%（1,602 张），一致率 ≥95%。
+- 成本：2.77 GB 存储 0.33 元/月 + 5 轮 CDN 0.72 元/月 ≈ 1.1 元/月；一轮阅图 0.60 GB（缩略图 0.32 +
+  10% 原图 0.27）；最坏全原图 3.06 GB/轮。上传按 P1 实测 6.43 MB/s → 7.4 分钟。
+- 未实施：等用户确认 CDN 域名/备案与审图口径后按 P0/P1/P2 开发。
+
+## 2026-11-29 · 审图方案 v2：三类图 + 内部审图
+
+- 用户回复三件事：**审图人只算内部**；**撞库标记图也要看**；**训练用的给人审查的也要**。
+  已把 `reports/review-service/index.html` 升级为三源版（583 KiB；桌面/手机/暗色均已渲染检查）。
+- 交付图：16,015 项 / 738 账号 / 2.58 GiB。
+- 撞库标记图：14,875 项 / 2.40 GiB / 13,690 唯一；**命中 13,587、未命中 1,288**；
+  13,425（98%）与交付图重合，仅 265 张新增。结构 `标记图/<平台>/<名单名>/<账号>`，
+  未命中在 `标记图/未命中/`；样例 `未命中/抖音/一年纪元/一念纪元-8/1.jpg`（差一个字）。
+- 训练复核：`dataset review` 的 3,989 条横条（3 run / 14 comments.jsonl / 4,237 条评论 /
+  2,865 帧 / 14,202 框；split 1,904/519/442 帧）；横条样例 1152×166、32 KB（来自
+  `livepipe/docs/dataset.html`）。不通过写 `review/rejected.jsonl`，`dataset build` 消费。
+- 合计 **34,879 个复核项**；sha256 去重后 **20,269 个对象 / 2.95 GB**。审核必须按
+  `item_id`（source + unit），不能按 sha256——同一图在交付/撞库问的是两件事。
+- 流量/成本更新：一轮 1.28 GB（交付 0.32 + 标记 0.30 + 横条 0.12 + 10% 原图 0.53）；
+  5 轮 6.4 GB；存储 2.95 GB×0.12=0.35，CDN 6.4×0.24=1.54，合计 ≈1.9 元/月。
+- 内部审图：token + 办公网/VPN IP 白名单，不做客户隔离；域名/备案仍未定。
+
+## 2026-11-29 · 训练复核口径修正：移动不通过夹 + 审完才 build
+
+- 用户明确：**训练复核的不通过是移动到不通过的文件夹下，审核完成才建数据集**。
+- 已更新报告 `reports/review-service/index.html`（585 KiB）：
+  - 不通过 = `review/` 根目录 → `review/不通过/`（保留原图，可撤回），同时追加 `rejected.jsonl`；
+    `dataset build` 只扫 `review/` 根，移走即排除，移回即恢复。
+  - 线上移动用 OSS CopyObject + DeleteObject（服务端，不读图片字节）；页面保留「不通过」文件夹。
+  - 每个 dataset 有「进行中 / 审核完成」；3,989/3,989 有结论且管理员点完成后，才解锁 `dataset build`；
+    未完成时 build 入口置灰。完成时同步 move 清单到本地 review/，再跑 build。
+  - 验收：`不通过/` 文件数 = `rejected.jsonl` 条数 = build 删除数；完成前 build 必须被拒。
+- 未定：完成门禁是自动还是人工点（方案默认人工点）、不通过夹命名（默认 `review/不通过/`）。
+
+## 2026-11-29 · 审图台 spec 文档（10 个 Markdown）
+
+- 用户要求拆三件：`spec/_导航地图.md`（页面清单/跳转/优先级）、`spec/_公共规范.md`（色板/字体/间距/
+  布局/组件）、`spec/XX-页面名.md`（信息结构/字段/交互/状态）。
+- 已建 `spec/`：导航地图 + 公共规范 + 8 个页面（01 登录、02 总览、03 交付、04 撞库、05 训练、
+  06 完成导出、07 审计设置、08 查看器），约 100 KB。
+- 页面优先级：P0=01/02/08（能看）；P1=03/04/05（能审）；P2=06/07（能收口）。
+- 公共规范沿用报告 token：暖纸底/青绿强调/IBM Plex + Noto；工作台 1440 宽、侧栏 232、顶栏 56；
+  文档页 1080；断点 1280/1024/860/640/520。
+- 真实数据写进 spec：34,879 项 / 20,269 对象 / 2.95 GB；交付 16,015；撞库 14,875（命中 13,587 /
+  未命中 1,288，210 个名单）；训练 3,989（2,865 帧 / 14,202 框）。
+- 训练复核口径保持：不通过移到 `review/不通过/`；审完才 build。
+
+## 2026-11-29 · 审图台可交互原型（单文件 HTML）
+
+- 用户要求「出原型」。已产出 `reports/review-service/prototype.html`（3.3 MiB，单文件，直接打开）。
+- 8 个视图：登录、总览、交付图审图、撞库标记图（命中/未命中）、训练复核、完成导出、审计设置、灯箱。
+- 真实样例图内嵌：交付 11 张（幸福人生-5 / Jam Jam-9 / Marlow-11 / 一座山-3 / 小软-3）、
+  撞库 4 张（2 命中 + 2 未命中；一年纪元 → 一念纪元-8 等）、训练横条 1 张（复用 3 条）。
+  计数用真实总量：34,879 项 / 20,269 对象 / 2.95 GB；列表明确标「演示样本」。
+- 交互：通过/不通过带原因、撤销、批量通过、筛选/搜索、灯箱 P/F/U/←→/Esc、CSV 与 rejected.jsonl 导出预览、
+  审计日志、训练不通过移到 `review/不通过/`、3/3 后审核完成解锁 build、撤销完成、重置演示。
+- 状态存 localStorage；登录页任意 token 进演示；方案链接指向 `./index.html`。
+- 已用 Chrome CDP 实测：登录 → 通过 → 撞库拒绝 → 训练移动 → 完成 → build → 导出 → 审计；
+  修过 viewer 按钮缺 data-id、viewer 前进 hash 未更新、宽表移动端挤压、审计 token 文案等问题。
+- 已知限制：XLSX 只提示；原型列表是抽样；下载在部分环境可能被拦，导出弹窗可预览。
+
+## 2026-11-30 · 审图原型 PC-only + 批量审图
+
+- 用户先说「只有pc」，再说「得有批量审图」。原型 `reports/review-service/prototype.html` 两处都改了。
+- PC-only：删掉 1100/860/560 移动断点；`html, body { min-width:1200px }`；<1200 固定提示
+  「PC 版原型 · 请使用 ≥1200 宽窗口」；1440 六列、1280 五列；不重排、不做触控。
+  spec 的公共规范/导航/8 个页面验收都改成 PC（1200×720 / 1280×720 / 1440×900）。
+- 批量：三类页都有「全选待审 N」+ 批量栏「已选 N 项 / 批量通过 / 批量不通过 / 取消选择」；
+  批量不通过统一原因 + 备注，逐项写审计；训练复核批量不通过 = 批量移入 `review/不通过/`；
+  切换来源自动清空选中；完成后禁用批量。
+- CDP 实测：交付全选 11 → 批量不通过 11；训练全选 3 → 3 项 moved，完成门禁解锁；
+  撞库命中全选 2 → 批量通过 2；无 JS 报错。
+- 报告同步：目标加批量；6.3 说明训练批量移动；P1 验收加批量；非目标加移动端/平板不做。
+- 下一步：批量动作接真实 API `/api/reviews/bulk`、`/api/items/bulk-reject`，逐项审计。
+
+## 2026-11-30 · 审图原型：补充图任务
+
+- 用户要求「还得有补充图的功能」。已在原型、spec、报告三处补上。
+- 原型入口：交付/撞库卡片右上角 `＋`、灯箱「补图」、工具栏「补图」；训练复核不出现。
+- 弹窗：补 1–5 张 + 原因（need_more / after_reject / identity_unclear / other）+ 备注；
+  提示真实补图单段 18–67s。任务条：排队/处理中/完成/无更多图/失败 + 新增 N 张。
+- 数据：真实同账号图池（交付 Jam Jam-9 3–4、Marlow-11 3–4、一座山/小软 2；撞库
+  一念纪元-8 2–4、桥豆妈 2–3）；新图 sha256 去重、带「补图」badge、刷新后仍在；
+  自动切到目标账号/名单；无更多图 status=empty。
+- 实测：Jam Jam-9 2→4；一年纪元→一念纪元-8 1→4；幸福人生-5 empty；CDP 无报错。
+- 修 bug：提交按钮带 data-account，被筛选分支提前 return；改为先取 data-action，
+  无 action 才走筛选；已记 buglog（2026-11-30）。
+- 文档：`spec/09-补充图.md`；导航 + 公共规范 6.15 + 03/04/05/07；报告 §6.3.4 + P1/验收/
+  来源/页脚；真实代价 18–67s/段、426s/批。
+- 下一步：接真实 worker（`export_user_images` / `list_match/render.py`），回写 job 并注册新图。
+
+
+
+
+
+
+
+
+## 2026-11-30 · 补图口径修正：场次+平台批量计划
+
+- 用户纠正：补图以**场次+平台**为单位；先拿**撞库用户**，用户不够再用**交付用户**；运营设
+  **最低值/平均值**；图片数量尽量**正态分布**；**按原有大小增加**；**假图不能超过真图**。
+- 已重写原型：新增 `/supplement` 补图计划页；旧的单账号补帧弹窗/卡片＋/灯箱补图移除。
+- 用户池：交付树有真实目录的用户；撞库命中且进交付优先，不够再用交付；撞库命中未进交付不参与；
+  目标用户数默认交付用户数。
+- 张数：σ=(avg−min)/2；target=clamp(正态(avg,σ), max(min,real), 2×real)；fake=target−real≤real；
+  场次级 Σfake≤Σreal；生成图沿用真图尺寸/压缩。
+- 真实池（全球车）：抖音 383/8,225/撞库199/未进129；视频号 206/4,192/187/89；快手 136/3,534/85/63；
+  创新大会 13/64/0。
+- 示例抖音 min5/avg21/seed7：383=199+184；target 9,325；fake 1,100≤8,225；cap 172；avg 24.3；σ8。
+- 出片走 `mock_scale/expand/expand_produce.py`（P4 需确认），不是视频补帧。
+- 文档：spec09 重写；公共规范 6.15；导航；03/04/07；报告 6.3.4 / P1 / 验收 / 页脚。
+- 待定：目标用户数默认、min/avg 是目标总量还是补图张数、假≤真按户还是总量。
+
+## 2026-11-30 · 补图前置门禁 + 结果复审
+
+- 用户定：**先审完交付图和撞库图，才能补图**；**结果图必须有真/假图标记**；不行的删除，
+  **删除后生成补齐删除的数量**。
+- 原型：
+  - 补图计划页新增前置门禁：交付 + 撞库未 100% 时「执行补图」禁用；计划可预览。
+  - 新增 `/results` 补图结果页：幸福人生-5 5 真 + 3 假；真图只读、假图可删；删 1 → 假2/待补1；
+    补齐 1 → 假3/待补0；补位带「补位」badge；假≤真；导出结果 CSV。
+  - 结果页在门禁/计划未完成时 blocked，给出 03/04/09 链接。
+- CDP 实测：初始门禁 blocked（交付0/11、撞库命中0/2）→ 批量审完 11/11 + 2/2 → 执行补图 →
+  结果页 5真/3假 → 删1 → 2假/待补1 → 补齐1 → 3假/待补0 → 导出；无 JS 错误。
+- 修正：补图门禁只看撞库命中图（2 张），未命中 2 张仍单独审但不挡补图。
+- 文档：新增 spec/10；导航加 10；公共规范 6.15/6.16；09 加门禁/结果；报告 6.3.5；P1/验收；07 audit。
+- 待定：真图是否允许下架（当前只读）；补位失败重试次数；结果页按户/按计划聚合。
+
+## 2026-11-30 · 先选场次+平台；补图门禁 2/2
+
+- 用户定：场次和平台必须先选；交付图、撞库图、补图、结果必须同一个场次+平台；
+  撞库数据只有 2 张命中图，补图门禁必须 2/2（不是 2/4）。
+- 原型：顶栏改成全局「场次 + 平台」下拉；未选只显示选择页。两个演示工作区：
+  - 2026-0930-1006 全球车 · 抖音：交付 10、撞库命中 2、补图 383 用户/8,225 真图；
+  - 2026-10-21 创新大会 · 视频号：交付 11、撞库命中 0、补图 13 用户/64 真图。
+- 所有数据按工作区过滤；切换重置筛选/补图草稿/任务；planJob 和 results 按 workspace key 隔离。
+- 撞库只保留命中 2 张；未命中不再出现在该流程，也不挡门禁。门禁显示 交付 x/x · 撞库命中 x/2。
+- 实测：全球车/抖音 10/10+2/2 → 补图 → 结果 吴离-9 5真/3假；
+  创新大会/视频号 11/11+0/0 → 补图 → 结果 幸福人生-5 5真/3假。
+- 文档：导航加「先选场次+平台」；02 选择页；03/04/06/09/10 参数改 session；公共规范顶栏/门禁；
+  报告目标/总览/验收同步。
+- 待定：真实工作区接口；补图/结果按工作区隔离的存储结构。
+
+## 2026-11-30 · 补图结果按账号审查
+
+- 用户定：补图结果和交付图一样**按账号**审查，不做一个大平铺列表。
+- 原型 `/results`：左侧账号树（真X/假Y/待补Z），右侧当前账号真/假网格；下一账号；状态按工作区→账号隔离。
+- 演示（全球车/抖音）：吴离-9 5/3、化-4 3/3、吴问程-8 2/2，总计真10/假8；化-4 删1补1，吴离不受影响。
+- 文档：spec10 重写；公共规范6.16；导航；报告6.3.5/验收；CDP 实测账号树/切换/删补/导出。
+
+## 2026-11-30 · 补图结果通过/不通过 + 自动补
+
+- 用户定：补图结果也有通过/不通过；假图不通过自动补一张，不手工补齐。
+- 原型：结果页按账号树；假图 通过/不通过，不通过立即自动补 1 张；真图只读；本账号全部通过。
+- 测试：吴离-9 5真/3假；通过1→通过1/待审2；不通过→不通过1/自动补1/假图3/待审3；
+  化-4 3/3 独立；账号树显示 真/假/通/不；导出正常。
+- 文档：spec10 重写；公共规范6.16；报告6.3.5/验收。
+
+## 2026-11-30 · 补图结果：细分原因/失败3转人工/账号搜索/真图删除
+
+- 用户定：自动补失败 3 次转人工；不通过原因细分；账号搜索/筛选；真图可直接删除。
+- 结果页：账号树搜索+筛选（全部/待审/转人工/完成）；账号行 真/假/通/不；转人工标记。
+- 不通过必须先选 7 类原因（wrong_identity/wrong_body/bad_badge/box_offset/blurry/duplicate/other）+备注；
+  自动补连续失败3次转人工；人工补位/恢复自动补。
+- 真图可直接删除（二次确认）；假图超真图自动移除差额；修 need=0 时 slice(-0) 误删全部假图的 bug。
+- 实测：搜索「化」只剩化-4；blurry→不通过1/自动补1；失败3→转人工；人工补位；删3真图→真2/假2。
+- 文档：spec10、公共规范6.16、导航、报告6.3.5、07 audit。
+
+## 2026-11-30 · 登录验证 + token 管理 + 补图结果灯箱
+
+- 登录必须真验证：tok-admin-2026 / tok-review-2026 / tok-expired-2026 / tok-revoked-2026；
+  不存在、过期、吊销分别拒绝；login/login_fail/logout 全部写审计；支持 #/login?t= 预填。
+- 角色：reviewer 看不到审计 tab，/audit 403；admin 可新建、轮换、吊销 token，复制 #/login?t= 链接；
+  新 token 只完整显示一次；吊销自己会退出；轮换旧 token 立即失效但当前会话不中断。
+- 补图结果图改走全局 viewer：byId 支持 result:*；viewerList=当前账号全部结果图；点图放大/还原，
+  ← → 与箭头切图；灯箱内假图通过/不通过、真图删除；不通过/删除后切下一张。
+- 实测：四种 token 结果正确；403；新建/轮换/吊销/自吊销；灯箱 1/8→2/8、放大、键盘 P 通过。
+- 文档：spec01/07/08/10、公共规范 6.17、导航、报告 §5.4 + P2/安全验收；buglog 78 条。
+
+## 2026-11-30 · 管理员改为独立用户名密码登录
+
+- 用户纠正：管理员不是 token，单独登录、用用户名 + 密码。
+- 审图员 `/login` 只保留 token（tok-review-2026 / tok-expired-2026 / tok-revoked-2026）。
+- 管理员 `/admin/login`：用户名 `admin`、密码 `admin-2026`；错误/空写 admin_login_fail，成功写 admin_login。
+- token 列表只列审图员；新建 token 不再选角色；管理员账号单独只读表（用户名/角色/登录方式/状态）。
+- 迁移：旧 localStorage 里的 admin token 自动过滤；管理员会话 currentKind='admin'，审图员 currentKind='token'。
+- 实测：错误密码、空密码、正确登录、403、新建 token、切回审图员 token 均正常。
+- 文档：spec01/07、公共规范 6.17、导航、报告 §5.4/P2、STATUS/anatomy/cerebrum。
+
+## 2026-11-30 · 审图台真实服务 review_service 第一版
+
+- 用户「开始实现」：落地 FastAPI + SQLite + 原生单页前端，直接读 `out/` 真实数据。
+- 索引：交付 16,015（只认 `all_users_正面_3张以上`，跳过 seg），撞库 14,875，约 1–2 秒；
+  平台从路径识别（2026-10-21/视频号/奇瑞QQ 这类要取 视频号，不能取父目录）。
+- 登录：审图员 token（SHA-256，Fernet 加密存链接）；管理员独立用户名密码（PBKDF2，5 次锁 5 分钟）；
+  opaque session 12h；所有登录/审核/token 变更加审计。
+- 前端：总览、三类列表、缩略图、灯箱（放大/左右/P/F/U）、批量、筛选/分页、审计与 token 管理、CSV。
+- 关键踩坑：SQLite 连接跨线程关闭必须 `check_same_thread=False`；不要在每次请求更新 session，
+  否则 60 张缩略图并发直接 database locked；SQLite 连接每请求新建，WAL。
+- 已知限制：补图计划/结果、数据集物理移动、完成门禁、OSS/CDN 适配未做；README 已写。
+
+## 2026-11-30 · 多 agent 修复：审图台 review_service 四个 blocking
+
+- 补图结果诚实性：`_result_item` 新增 `file_ready`（fake 必须 `file_rel` 且文件真实存在）；`pass_result`
+  后端二次校验，无文件返回 409 `file_missing`；前端通过/全部通过/灯箱 P 只作用于 file_ready；
+  `produced_fake`/`missing_produced` 只统计 pending/pass 且文件存在的假图。
+- 恢复自动补不再假完成：`recover_manual` 按 `min(fake_target, real_total)` 缺口补 pending 待出片占位；
+  `_account_dict` 增加 `reachable_target/gap/produced_fake/pending_unproduced`，`state=done` 需目标达成。
+- dataset-only 完成页：`_completion_checklist` 识别 `dataset_only`，交付/撞库标 applicable=false 且不追加
+  `no_delivery`；前端显示“不适用”，训练卡决定完成与 build，工作区完成可正常 200。
+- 补图执行按角色：审图员看到禁用的“管理员执行”+提示，confirm 先校验管理员；管理员路径不变。
+- 验证：`pytest review_service/tests -q` → 70 passed；8799 隔离实例（/tmp/review-agent-fixv，独立 data/
+  out/dataset/suppl-runs）跑通 HTTP+Playwright：placeholder pass 409、recover refilled=1 且 state=pending、
+  dataset-only blockers=[]/all_reviewed=true、审图员按钮 disabled/管理员 enabled。
+
+## 2026-11-30 多 agent 开发闭环收尾
+- Workflow 17 agents、4 轮审核打回后，代码审核与用户逻辑审核均 passed=true、blocking=0；pytest 77 passed。
+- 第 4 轮修复 result_id 计划作用域化；最终复审又发现 init_db 无 row_factory 的旧库迁移崩溃，已修并加 plain-tuple 回归测试。
+- UX 复审真实复现：旧计划 done → 强制重新生成 → 回调 done → 新计划 13 账号 / 真图 64 / 假图 15，旧计划 79 行不变。
+- 8765 已重启到最新代码；文档 README 与 spec/10 已同步。
+
+## 2026-12-01 · 审图台接 OSS 结果树 + 按账号（子账号）分组
+
+- 用户「按帐户分没有，oss跑出来的结果没有这么少」：审图台只索引 `<repo>/out`（交付 17,176 / 撞库 14,875），
+  而 OSS `直播产生结果/` 是撞库 30,226 + 10 万级交付、70+ 个工作区；2026-10-21 创新大会·视频号
+  本地只有奇瑞QQ 13 账号/64 张，OSS 是 3 个子账号 23 账号/127 张（抖音 1,286 张）。
+- 索引根 auto：`REVIEW_OSS_RESULTS_ROOT`（默认 `~/oss-bucket/web/1/奇瑞汽车/直播看管/直播产生结果`）可读就用，
+  否则 `REVIEW_OUT_ROOT` / `<repo>/out`；显式 `REVIEW_OUT_ROOT` 永远优先（测试隔离用）。
+- 额外根 `REVIEW_EXTRA_ROOTS`（auto 时默认补扫 `<repo>/out`）：交付+撞库都合并，按
+  「场次去《》、日期 09.30→09-30」规范化路径去重；补回 OSS 缺的 10.03/抖音 1,441 张和全球车撞库 14,875 张。
+  最终交付 103,438 / 撞库 45,101；全球车抖音恢复 8,225、373 账号。
+- `items.sub_account`：`<场次>/<平台>/<子账号>/all_users_…` 布局解析；`/api/items` 支持按
+  `sub_account`+`account` 过滤；CSV 加子账号列。
+- 交付/撞库审图页左侧账号树（撞库按名单），按子账号分组，显示待审与已审/总数；搜索 + 全部/有待审/已审完。
+  总览卡片显示交付账号数。
+- 性能：索引 walk 跳过 `seg*/frames/panels/out`、FUSE 不逐文件 stat；冷扫描 4m42s → 热缓存约 30s。
+- goofys 挂载 ENOTCONN 会让 systemd 重启死循环；`fusermount3 -uz ~/oss-bucket` 后自动恢复，
+  然后管理员 `POST /api/scan`。索引探活失败会自动回落本地 out（工作区变少即说明回落了）。
+- 验证：pytest 78 passed；Playwright 1440 宽实测 3 个子账号分组、点账号过滤、OSS 缩略图、无 JS 错误。
+
+## 2026-12-01 · 修审图台全量扫描丢结果（goofys 交叉遍历）
+
+- 现象：审图台重扫后撞库只剩 18,858（完整应 45,101），用户「oss跑出来的结果没有这么少」仍然成立；服务日志无报错。
+- 根因：`_iter_marker` 遍历到 标记图 时会连带钻进整棵交付账号树（all_users_*，10 万张图），`_iter_delivery` 也会钻进 撞库结果/标记图；
+  FUSE 上交叉遍历把 goofys 压出 ConnectionAbortedError/ENOTCONN，重试后挂载抖动时目录可能空返回，本次只收录 9-22 的标记图并让其余场次失效；
+  `start_scan_background` 还吞掉异常不留日志。
+- 修复：交付/撞库遍历互相剪枝（交付跳 撞库结果/标记图/dataset，撞库跳 all_users_*/dataset）；`scan_all` 对比上次 index_counts，
+  单 source 跌破 60% 视为抖动，保留旧 active 行并写 `index_warning`；扫描线程异常 `logging.exception`。
+- 验证：`fusermount3 -uz ~/oss-bucket` 恢复挂载后重扫 29s → 交付 103,639 / 撞库 45,101、74 个工作区；
+  `/api/accounts`（2026-10-21·视频号）按子账号分组正常；`pytest review_service/tests -q` → 81 passed（新增 test_indexer.py）。
+
+## 2026-12-01 · 审图台三级选择：场次 → 平台 → 帐户
+
+- 用户 `ls 直播产生结果/2026-10-23…/抖音` 指出第三层是帐户（QQ汽车/奇瑞汽车/风云新能源），必须先选场次、再选平台、最后选帐户。
+- 顶栏改为三个联动下拉：场次 → 平台（随场次变） → 帐户（该平台下的子账号目录，默认全部；单账号场次禁用）；换场次重置平台和帐户。
+  选择写 URL `&sub_account=` 与 localStorage。
+- 帐户只缩交付：`/api/items`、`/api/accounts`、`/api/stats`（交付计数）、`/api/export.csv` 支持 `sub_account`；
+  撞库/训练没有这层，不受影响；完成门禁始终按整个工作区（`_stats` 用全量 delivery 查询算 gate）。
+- 顺手修：hashchange 按 URL 同步工作区（SPA 内深链接）；loadOverviewStats 请求返回后页面已切走导致 null.innerHTML；
+  窄屏顶栏换行 + tab 横向滚动，1440/1280/390 无横向溢出。
+- 验证：pytest 82 passed；Playwright：10-23·抖音 → QQ汽车 62 账号/310 张，9-22·视频号 深链接刷新 3,190 张，
+  切场次重置帐户，标记图页不受帐户影响，无 JS 错误。
+
+## 2026-12-01 · 审图台补时间层（场次 → 时间 → 平台 → 帐户）
+
+- 用户澄清「时间」= 场次与平台之间的日期/时段目录：`2026-0930-1006《全球车的中国路》/{09.30,10.01,10.02,10.03,10.04,10.06}`，
+  也有 `创新大会/{上午,下午}`。不是场次名里的日期范围。
+- items 新增 `time_slot`（旧库自动 ALTER）；`_iter_delivery` 取平台之前的中间目录，日期段统一成 `MM.DD`（10-03→10.03）。
+- `/api/workspaces` 每个工作区返回 `time_slots`；`/api/stats`、`/api/items`、`/api/accounts`、`/api/export.csv` 支持 `time_slot`；
+  时间与帐户一样只缩交付，撞库/训练和门禁按整个工作区。
+- 顶栏四个联动下拉：场次 → 时间（无目录时禁用）→ 平台（按时间过滤）→ 帐户（按时间+平台取，时间切换会重拉并校验）；
+  选择进 URL `time_slot=` 与 localStorage。
+- 验证：pytest 84 passed（新增 time_slot 索引/接口用例）；Playwright：0930·抖音·10.02 = 1,780 张，11.10·抖音·11.10·奇瑞 = 699 张，
+  切到 11.11 时帐户自动清空/禁用，390/1280/1440 无横向溢出，无 JS 错误。
+
+## 2026-12-01 · 审图台入口方案（HTML，待评审）
+
+- 用户指出训练复核是独立模块，不依场次/时间/平台变化；入口应先选模式：传统审图 / 训练复核，未来加 JEV 审图。
+- 产出 `review_service/docs/审图台入口方案.html`：三张模式卡、流程图（登录 → 模式 → 传统四级级联 / 训练复核数据集链路 / JEV 占位）、
+  路由表、真实数据示例、6 条改动清单、验收标准；只改入口与导航，不动审核逻辑。
+- 真实数据：74 工作区、交付 103,741 / 撞库 45,101；传统示例 0930·抖音·10.02=1,780 张、10-23·抖音·QQ汽车=62 账号/310 张；
+  训练示例 dataset_v1 6,749 张（train 6,195/val 554）、dataset_8pro_20260810_01 3,742 张；8765 当前未配 REVIEW_DATASET_ROOT。
+- 方案未实施，等用户评审后再改代码。
+
+## 2026-12-01 · 入口方案 v2：训练数据链路 + 页面
+
+- 用户补充：训练复核读 `oss://static-cantotimes-com/web/1/奇瑞汽车/直播看管/训练数据/`（实测为空）；
+  没有训练数据时，人选场次生成人工审图数据，人工审完没问题再建立数据集。
+- 层级改为两级：先选 审图 / 训练复核，再选 传统 / JEV（两条线都要有 JEV）。
+- 方案 v2 更新 `review_service/docs/审图台入口方案.html`：新流程图（训练数据 有/无 分支）+ 7 张页面原型
+  （P0 一级入口、P1 二级、P2 传统审图、P3 训练复核空状态、P4 选场次生成、P5 人工审图、P6 建立数据集、P7 JEV 占位）。
+- 生成链路：选场次（可选时间/平台）→ 入队 `livepipe.dataset review` → 人工审图 → `dataset build` 写入 `训练数据/<名称>/`；
+  网页只入队，执行器未配置时 blocked。训练复核不依赖场次/时间/平台。
+- 真实数据：训练数据/ 0 个数据集；参考 dataset_v1 6,749（train 6,195/val 554）、dataset_8pro 3,742；
+  传统示例 0930·抖音·10.02=1,780、10-23·抖音·QQ汽车=62 账号/310 张。
+- 方案未实施，等评审。
+
+## 2026-12-01 · 实现两级入口 + 训练复核独立模块
+
+- 前端：登录后 `#/choose`（审图/训练复核）→ `#/review/choose` 或 `#/dataset/choose`（传统/JEV）；
+  传统审图保留四级联动；训练复核 `#/dataset`、`#/dataset/generate`、`#/dataset/<run>/review`、`#/dataset/<run>/build`；
+  旧 `#/review/dataset` 重定向。顶栏加模式切换；训练模式不显示场次/时间/平台/帐户。
+- 后端：`training.py` 新增；`training_jobs` 表；`REVIEW_TRAINING_ROOT`（默认 OSS 训练数据/）、`REVIEW_RECORDINGS_ROOT`；
+  `/api/training/datasets|generate|jobs|callback`。生成命令 `livepipe.dataset review --runs … --out 训练数据/<名> --video-map 旧=新`，
+  local 执行器后台跑，缺视频 blocked/video_missing。
+- livepipe dataset 新增 `--video-map FROM=TO`（可重复，最长前缀），复用 `summary.json` 里的旧录屏路径。
+- 索引：dataset 扫描改为 `dataset_scan_roots()`（根或根下多个数据集）；dataset 不参与「数量骤降保留旧索引」保护。
+- 验证：pytest 88 passed；合成视频跑通 review→build 八道闸；真实 0930/10.02/抖音 能解析 1 个 run 并开始后台生成（2,967 复核单元，已手动停止清理）；
+  隔离 8799 实例跑通训练列表→人工审图（通过 1 张，1/2）→建立数据集页；真实 8765 UI 全流程无 JS 错误。
+- 注意：OSS 录屏逐帧解码很慢，生成任务可能跑很久；测试时不要用真实训练根乱建数据集。
+
+## 2026-12-01 · 训练复核生成支持多选场次
+
+- 用户要求「从场次生成人工审图数据」场次可多选。
+- 后端：`GenerateBody.sessions: list[str]`（兼容单个 `session`）；`_resolve_runs` 接受 sessions 列表，
+  SQL `session IN (...)`，run 按 session/time/platform/sub_account 分组解析；`training_jobs` 新增 `sessions_json`
+  （旧库自动 ALTER），job 的 `session` 存「S1、S2」展示串，`sessions` 存数组。
+- 前端：场次改为复选框列表（搜索 + 全选/半选状态 + 已选计数）；时间取所选场次的并集，平台取并集，
+  可用交付数按所选场次/时间/平台汇总；名称默认单场 `场次_训练数据_日期`、多场 `多场次_N场_训练数据_日期`。
+- 验证：pytest 89 passed（新增多场次用例：两个场次的 run 都进命令）；Playwright 选 2 场 → 31 场全选/清空、
+  时间/平台/可用量/名称正确，390/1440 无横向溢出、无 JS 错误；真实库 `training_jobs.sessions_json` 已迁移。
+
+## 2026-12-01 · JEV 审图方案（HTML，待评审）
+
+- 用户给出 JEV 接口：`POST https://jevmodel.org/v1/systemone`，Bearer key（已在对话明文出现，方案不写入并建议轮换）。
+- 实测：缺 `state` 报 invalid_request_error；score 需 2–10 级 criteria；本机请求被上游 451 `upstream_region_unavailable` 拦截（未扣费）。
+- 文档核对：最多 8 个问题；choice 2–20 项、score 2–10 级数组、noul 概率；`jev-preview` 支持图片/box（实验）。
+- 产出 `review_service/docs/JEV审图方案.html`：接口合同、请求/返回示例、分流规则（自动通过/人工/失败回退）、流程图、
+  真实交付图示例（2026-10-21 视频号 奇瑞QQ 昔年-4）、标准四类标注画法（坐标取自真实 comments.jsonl）、页面原型、落地步骤与风险。
+- 关键原则：影子模式起步；拒绝与任何错误永远人工；auto 仅在高置信+高质量且阈值校准后开启；密钥只在服务端。
+- 方案未实施，等评审；当前最大阻塞是 451 地区限制。
+
+## 2026-12-01 · JEV 方案 v1.1：提示词可改 + 不通过库
+
+- 用户补充：JEV 提示词要可修改；不通过的文件要单独进文件夹，便于后续总结标准；交付图/撞库标记图/训练复核标准可能不同。
+- 方案更新：新增「提示词按来源分开、可修改」（三个页签、jev_prompts 版本化、每条决策记 prompt_version、≤8 问/choice 2–20/score 2–10/criteria ≤2000 校验）；
+  新增「不通过库」：人工拒绝把文件移到 `直播看管/不通过/<delivery|marker>/…`，写 manifest.jsonl（原路径/原因/审核人/JEV 决策/提示词版本），
+  可撤销；训练复核继续用 `review/不通过/`；索引跳过 `不通过/`；提供 summary/CSV 用于周报与提示词迭代。
+- 页面原型补了 JEV 提示词设置页与不通过库页；落地步骤加到 8 条。
+- 用户再补充：传统审图的不通过也进同一个不通过库；库里用 manifest `mode=traditional|jev` 区分来源，训练复核维持 `review/不通过/` 并纳入同一周报。
+- 重要边界：JEV 的建议本身不移动文件；交付图移动会改变下游出片输入，必须先 dry-run + 管理员确认 + manifest 可撤销。
+- 仍未实施，等评审。
+
+## 2026-12-02 · JEV 审图 + 不通过库实现完成（多 agent 闭环）
+
+- 按用户要求跑多 agent：规划 → 4 开发（rejects/jev/接线/前端）→ 代码审核 + 用户逻辑审核 → 打回返工 → 复审。
+  共 16 + 8 个 agent；最终代码审核 passed、用户逻辑审核 passed（108 项 UI 断言），`pytest review_service/tests -q` → 177 passed。
+- 实现：不通过库（`rejected_files` + manifest + 撤销 + summary/CSV）、传统审图与 JEV 共用；JEV 提示词三来源版本化/回滚/校验；
+  `jev_decisions` + `/api/jev/decide`（影子模式，只建议不改状态/不移文件）；`/api/rejects/*`；前端 `#/rejects`、`#/settings`、
+  `#/review/jev`、`#/dataset/jev`；入口 JEV 卡片激活。
+- 审核抓到的关键 bug（已修）：
+  1) 训练复核 state 把 index.jsonl 的 username/content 发给外部 JEV → 改为只发聚合（记录数/有昵称/有冒号/roi/split/video_key/frame）。
+  2) 扫描迟到的 UPSERT 会把已移入不通过库的 delivery/marker item 重新激活 → `rejects.reconcile_moved_items()` + scan 末尾调用 + 并发回归测试。
+  3) `raw_json` 可能落上游回显的 API key → `_sanitize_raw` 替换为 `<redacted>`。
+  4) 批量审核整批 rollback 会丢已移动文件的 DB 行 → 逐条 commit + 捕获所有异常。
+  5) restore/conflict/启动 backfill 后同步 manifest；前端 build_state 用 done；JEV 错误不缓存。
+- 安全：仓库/前端/测试无真实 key；密钥只从服务端 `JEVMODEL_API_KEY`/`JEV_API_KEY` 读取。JEV 本机仍受 451 地区限制，默认无 key → 影子模式所有建议转人工。
+
+## 2026-12-02 · 配置工程化：.env 加载
+
+- `review_service/config.py` 在 Settings 构建前加载 `<repo>/.env`（`REVIEW_ENV_FILE` 可覆盖，空字符串禁用）；真实进程环境变量优先（setdefault）。
+- 新增 `.env.example`（可提交模板）与 `.env`（gitignored，含 JEV key/不通过库根）；`.gitignore` 加 `.env`/`.env.*`，保留 `.env.example`。
+- `review_service/tests/conftest.py` 设 `REVIEW_ENV_FILE=/dev/null`，集成测试子进程同样继承，保证测试不读开发机 key/真实路径。
+- 新增 `test_env_config.py`（解析/优先级/缺失文件）；pytest 180 passed。
+- 8765 重启后 `/api/jev/status`：key_configured=true、mode=shadow、delivery-v2/marker-v1/dataset-v1；真实 decide 返回 upstream_5xx 并优雅转人工（ok=false、fallback=human、无 500）。
+
+## 2026-12-02 · 全仓 .env 配置工程化
+
+- 用户要求「用 .env 配置，工程化」覆盖全仓（此前仅 review_service）。新增仓库根 `envconfig.py`：
+  `.env` 解析/加载（进程环境优先）、`LMS_ENV_FILE` 可换/禁用、env_str/bool/int/float/choice/path/paths/json。
+- 入口自动加载：`livepipe/__init__.py`、`review_service/config.py`（复用 envconfig，保留 REVIEW_ENV_FILE 兼容）、
+  各 `scripts/*.py`、`mock_scale/core/config.py`。根 `conftest.py` 设 `LMS_ENV_FILE=/dev/null` 保证测试隔离。
+- 环境化配置项：OSS_INGEST_ROOT(_CANDIDATES)、OSS_DOWNLOAD_ROOT、OSS_CLEANUP_ROOTS、P4_*、P2_*、
+  OSS_INVENTORY_*、OSS_BUCKET/ENDPOINT/CREDS；bootstrap_oss_env.sh 只从 `.env` 读 `OSS_*`。
+- 验证：`pytest review_service/tests -q` → 186 passed；oss_ingest 自检 310 项；`.env` 优先级与
+  `LMS_ENV_FILE` 换文件均实测；p4/oss_download/build_oss_inventory `--help` 正常。
+- `.env.example` 已扩成全仓模板并分区注释；README 增加「配置：仓库级 .env」。
+
+## 2026-12-02 · .env 位置修正：review_service/.env
+
+- 用户指出「.env 在 `review_service/` 里」：把真实 `.env` 从仓库根移到 `review_service/.env`（仍在 gitignore）。
+- `envconfig` 默认加载顺序改为 `review_service/.env` → `<repo>/.env`（两个都存在时依次补缺失键，先读到的优先），
+  `LMS_ENV_FILE` 显式路径仍最高、空字符串禁用；`REVIEW_ENV_FILE` 在服务侧仍优先。
+- review_service/config.py 的 `_load_dotenv` 改用 `envconfig.load_default_env_files()`；
+  `.env.example`、根 README、review_service README、anatomy/cerebrum 同步。
+- 新增默认顺序测试；`pytest review_service/tests -q` → 187 passed。
+
+## 2026-12-02 · JEV 出口代理
+
+- 用户要求「JEV 还得有代理配置」解决 451。新增 `JEV_PROXY`（Settings.jev_proxy）：`_http_post` 用
+  `ProxyHandler({"http": p, "https": p})` 的独立 opener，仅 JEV 出口；未配置沿用 urlopen 默认（含系统 http(s)_proxy）。
+- `/api/jev/status` 增 `proxy_configured`（布尔，不泄露地址/凭据）；前端状态条与设置页显示；.env.example、
+  review_service/.env 注释占位、review_service README（含环境变量表）同步。
+- 新增本地假代理端到端测试（断言 absolute-form 请求行）；`pytest review_service/tests -q` → 189 passed。
+- 当前未填真实代理，实际 decide 仍会受 451 限制；填好后重启服务再验证。
+
+## 2026-12-02 · JEV 审图流程改造（批量 + 确认 + 进度条 + 双向切换）
+
+- 需求：JEV 与传统审图可互相进入；未审项可批量 JEV 调用、已审项可重新调用；API 调用前确认；
+  调用中显示进度；完成后人工审查。
+- 后端新增 `GET /api/jev/scope`（统一筛选下 pending/reviewed/all 的 ids+计数）与
+  `GET /api/jev/decisions?ids=`（≤200 项最新决策，供网格徽标回填）。
+- 前端：JEV 页范围条（未审/已审计数）＋「审查未审项」「重新审查已审项」；批量=确认弹窗 →
+  顺序逐项 `/api/jev/decide` → 进度条（x/N、成功、失败/转人工、可停止）→ 完成摘要 →「人工审查未审项」。
+  单条 JEV 调用也先确认；已审项按钮为「JEV 重新审查」并 `force=true`。
+- 传统审图页新增「JEV 审图」页签，JEV 页保留「传统审图」，双向切换不回选择页；审核动作后刷新范围计数。
+- 验证：pytest 191 passed；隔离实例 + Playwright：6 项批量成功、单条取消 0 调用、采用建议后已审=1、
+  重新审查 +1 次调用、双向切换、0 console 错误。未调用真实 JEV。
+
+## 2026-12-02 · JEV 流程再修正：「启动」与「审图」分开
+
+- 用户明确「jev审查启动是启动，审图是审图」（此前把批量启动按钮和审图网格放在同一页）。
+- 现在 `/review/jev` 默认是**启动页**（只做范围统计、来源选择、调用确认、进度条、完成摘要，无网格）；
+  审图页是 `&view=review`，只读已有决策徽标并人工采用，**审图页不再发任何 JEV API 调用**。
+- 页签：JEV 模式 = 启动 / 审图 / 传统审图；传统模式 = 交付图 / 撞库 / JEV 审查；双向切换不回选择页。
+  训练复核同样拆成 JEV 启动 / JEV 审图（`/dataset/<run>/review?jev=1[&view=review]`）。
+- 移除单条「JEV 建议/重新请求」（会发 API）；徽标点击只查看缓存/服务端决策，弹窗提供「去启动 JEV 审查」。
+- 扩展 Playwright 冒烟：数据集 3 项也走启动→审图；其余同前（191 pytest passed）。
+
+## 2026-12-02 · 暂时线下数据 + 传统/JEV 审图共用页面
+
+- 用户要求暂时不用线上数据：`review_service/.env` 设 `REVIEW_INDEX_SOURCE=local`（只扫 <repo>/out），
+  `REVIEW_REJECTS_ROOT`→data/review-rejects、`REVIEW_TRAINING_ROOT`→data/training；本机 OSS 未挂载，
+  这样避免任何 OSS 读写。`data/training`、`data/review-rejects` 已建空目录。
+- 传统审图页新增「JEV 审图」页签（直接进 `&view=review` 的同一个审图页）；JEV 页保留「传统审图」。
+  传统/JEV 共用 `renderReview`（审核、批量、灯箱、导出同一套逻辑），JEV 只叠加建议徽标/启动入口。
+- 页签集合：传统 = 交付图/撞库/JEV 审图；JEV = 传统审图/JEV 审图/JEV 审查启动。
+- 验证：pytest 191 passed；Playwright 互切与启动/审图流程通过。
+
+## 2026-12-02 · 修正：传统/JEV 不互切，两套逻辑共用数据
+
+- 用户澄清：传统审图与 JEV 审图是**两套审图逻辑共用一个数据**，不能「随时互切」。
+- 已移除审图页内的对方页签（传统页无「JEV 审图」，JEV 页无「传统审图」）；两边提供
+  「切换审图方式」回 `#/review/choose`。数据集同理：传统只显示人工审图，JEV 只显示启动/审图。
+- 共用数据：同一批 items/reviews；JEV 里采用通过后，传统页（全部筛选）立即可见 pass（Playwright 验证）。
+- 页签：传统 = 交付图/撞库；JEV = JEV 审查启动/JEV 审图。pytest 191 passed。
+
+## 2026-12-02 · JEV 代理打通 + 真实响应解析
+
+- 代理出口切到海外后，真实 JEV 调用返回 200（单次约 1–3.5s）；此前的失败是地区限制，不是代码或速度。
+- 真实响应结构：`{"model":"jev-1.14.0","answers":{"verdict":…,"quality":…,"escalate":…},"usage":…}`；
+  `quality.score` 是 `criteria` 的索引（实测 6 级 → 0–5，10 级 → 0–9），响应自带 `legend`。
+- `_parse_response` 兼容 `answers` / `result` / 顶层三种包裹；`_normalize_score` 按 legend 最大索引
+  把分数折算到提示词阈值使用的 0–10 刻度（无 legend 的旧 mock 保持原值）。
+- `_status_error` 读取错误 body：网关 502 里 `upstream_region_unavailable` / `upstream.status=451`
+  归为 `region_unavailable`，提示检查 `JEV_PROXY` 出口。
+- 实测：重启 8765 后 `POST /api/jev/decide` 返回 `ok=true`、`error_code=""`、score 4.2、suggestion manual；
+  `pytest` 194 passed；Playwright JEV 启动/审图冒烟全过、0 console 错误。
+- 速度现状：串行批量每次约 2–3.5s；并发/限速/熔断仍待决定，未擅自改批量执行模型。
+
+## 2026-12-02 · JEV 并发提速实测
+
+- 串行单次约 2s；服务端 4 路并发 4 项 3.82s；8 路并发 8 项 2.89s，无 429。
+- 结论：优先做前端 6–8 路 worker pool（保留进度/停止），服务端加全局并发上限与连续地区/5xx 熔断；
+  服务端批量任务适合几百项以上、需要关页面继续跑的场景；连接复用收益小。
+- 注意：当前 state 只有元数据，实测 verdict 多为 review、折算 score 3.4–4.0，默认阈值会把它们
+  标成 suggest_reject；提速前先小批量校准阈值。
+
+## 2026-12-02 · JEV 批量提速全部落地
+
+- 用户「全部都做」：后台任务、并发、限流、熔断、keep-alive、前端进度/停止/恢复横幅、前台并发兜底。
+- 后端新增 `jev_batch_jobs` 与 4 个 `/api/jev/batch*` 接口；线程池默认 `JEV_CONCURRENCY=6`，
+  连续 `JEV_BATCH_MAX_ERRORS=3` 次上游失败熔断；`JEV_TIMEOUT` 默认改为 12。
+- `JEV_PROXY` + https 目标使用线程内 keep-alive CONNECT 连接；实测 401 从 0.67s 降到 0.08s，
+  其余路径仍走 urllib。全局限流用进程级 BoundedSemaphore，单条与批量共享。
+- 真实 64 项批量（force）23 秒完成，约 2.8 项/s，ok=64/failed=0；串行约 0.5 项/s。
+- 前端启动页改为轮询后台任务；页面刷新/关闭后任务继续，回启动页有任务横幅；停止只停派发新项。
+- 修复 dataset 审图页不加载徽标（此前靠前台批量写 S.jevCache，且 `source!=='dataset'` 排除了请求）。
+- 验证：pytest 200 passed；Playwright 全流程通过；JS `node --check` 通过。
+
+## 2026-12-02 · JEV 三分类 + 自动落库
+
+- 用户要求 JEV 只分 人工 / 通过 / 未通过：通过自动通过，未通过自动未通过，只看人工。
+- `.env` 切 `JEV_MODE=auto`。`decide` 后自动写 reviews（actor=JEV、actor_type=jev，只改状态、不移动文件）；
+  manual 留 pending；已有 token/admin 人工 review 永不被覆盖；人工 undo 不会被回填重放。
+- 启动一次性回填 `backfill_auto_reviews()`（meta `jev_auto_backfill_v1`）：本次真实回填 512 reject、0 pass，
+  929 manual 留人工。回填前已备份数据库到 `/tmp/review-before-auto-backfill.db`。
+- JEV 审图页默认「人工」，筛选只有 人工/通过/未通过；决策标签改为 通过/未通过/人工。
+- 修复状态筛选下审完一项卡片不消失：reviewOne 在 f.status!=='all' 时重新 loadItems。
+- 验证：pytest 206 passed；auto Playwright（2/2/2，默认人工、三筛选、人工通过计数）与 shadow 冒烟均过。
+
+## 2026-12-02 · JEV 提示词更新：绿框完整性 + 三分类
+
+- 用户「更新提示词」：三来源提示词写死绿框规则——绿框必须完整框入评论文字、昵称/等级徽标，
+  四边不能切字/贴边裁切；确认完整才 pass/hit_ok，明确错误才 reject/mis_hit，信息不足选 review。
+- 质量分只表达能确认的问题；信息不足不要打低分（否则 `manual.max_score` 会把不确定项自动判未通过），
+  改用 review + 高 noul。
+- `DEFAULT_PROMPTS` 已更新；真实库经管理员 API 保存为 delivery-v3 / marker-v2 / dataset-v2，旧版保留可回滚。
+- 注意：`build_state()` 仍只含元数据（无图片/OCR），模型看不到绿框；提示词只能统一口径，
+  要产生自动通过需先把图片或 ROI+OCR 放进 state（或换 `jev-preview`）。
+
+## 2026-12-02 · JEV 人工策略：manual → reject，不再人工
+
+- 用户「未通过都没有问题，给人工审查的太多了，最好不用人工」：新增 `JEV_MANUAL_POLICY=manual|reject`
+  （默认 manual，本机 `.env` 设 reject）。auto 模式下 `_suggest()` 与 `_apply_auto_review()` 把 manual
+  统一当 `suggest_reject`，复用的旧决策也生效。
+- 启动一次性 `backfill_manual_rejects()`（meta `jev_manual_reject_v1`）：本次回填 4430 条人工决策为
+  未通过，人工审核行不覆盖；快手 4653/4653 已审、0 待审，10-21 视频号 64/64。
+- `/api/jev/status` 增加 `manual_policy`、`manual_pending`（当前人工=0）；前端文案同步。
+- 上游错误仍转人工（今日 68 条），未跑 JEV 的工作区仍待处理（0930 抖音 8213/视频号 4192）。
+- 结果：已处理项全部未通过、0 通过；根因仍是 state 只有元数据、模型看不到图。
+
+## 2026-12-02 · JEV 不通过复盘 + 原因细项 + 提示词 v4/v3
+
+- 42 条人工不通过全是 `wrong_box`；抽看 8 张：4 张绿框跨两条评论，2 张评论文字重复/折行异常，2 张单条完整疑似误判。
+- 4729 条自动不通过全是 `verdict=review`（score 3.8–5.1、noul 0.52–0.76），不是缺陷检测；抽看 7 张
+  跨账号图片绿框大多完整且只框一条，属 metadata-only 下的模型不确定。
+- 前端新增原因：`box_multi` 绿框框多条评论、`box_wrong` 框错评论、`box_incomplete` 没框全、
+  `box_edge` 切字/贴边、`text_repeat` 评论重复/折行异常、`badge_wrong` 昵称/等级标不对；`wrong_box` 保留。
+- 提示词 delivery-v4 / marker-v3 / dataset-v3：绿框只能框一条目标评论，不能跨相邻评论；评论重复/折行异常算 reject。
+
+## 2026-12-02 · JEV 启动页占比 + 已审项重置 + 调用中分布
+
+- `/api/jev/scope` 增加最新决策分布 pass/manual/reject/no_decision；启动页显示比例条 + 可点击卡片
+  （通过/人工/未通过/未判断），点击跳到审图对应 status（URL 带 status）。
+- 「已审项」卡片语义改为重置为未审：新增 `POST /api/jev/reset`，只删除 actor_type='jev' 的 reviews，
+  人工审核保留；重新调用已审项（force）拆成单独按钮。
+- 调用进度分布改为本批任务计数（`pass_count/manual_count/reject_count`，`_run_batch` 每项累加），
+  显示通过/人工/未通过/失败/未处理；不再用 scope 旧决策分布，因此随进度实时变化。完成弹窗同。
+- 验证：210 passed、JS 语法通过、真实 8765 浏览器显示快手 4,652 全未通过、0 console 错误；
+  真实新任务 reject_count 随 done 递增。
+
+## 2026-12-02 · 交付图本地 manifest 校验：真实产出通过
+
+- 用户连续反馈「没有通过的，很多图片是没有问题的」；根因是 JEV `state` 只有元数据、看不到图，
+  模型全返回 `review`，`JEV_MANUAL_POLICY=reject` 又把它落成未通过。
+- 新增 `POST /api/jev/local_verify`（`dry_run` 预览）：读交付树 `all_users_正面_3张以上/manifest.json`
+  的 `roi/content`，绿框高度 ≤ `LOCAL_VERIFY_MAX_ROI_HEIGHT`（默认 60）、无第二昵称/冒号、无相邻重复、
+  纯表情评论有效 → pass；过高/合并/重复/非正面 → reject；缺 manifest/文件保持原状。
+- 写 `actor=本地校验 / actor_type=local`；人工行永不覆盖，JEV 批量也跳过 local 行；重置已审项同时清 local。
+- 真实快手（重索引后 4,639 项）：人工保留 284，最终 **通过 4,198 / 未通过 441 / 未审 0**。
+  行首冒号与「支持支持支持」叠词不判合并/重复；绿框偏高时查 comments.jsonl，
+  只有内容能拆成两条已知评论才判框入多条，单条长评论折行不误杀。
+- 备份 `/tmp/review-before-local-verify.db`；`pytest review_service/tests` 212 passed，JS `node --check` 通过。
+
+## 2026-12-02 · JEV review 判定不再被自动判未通过
+
+- 用户看 JEV 决策卡片（verdict=review · score 3.8 · noul 0.71 · confidence 0.98 · 自动未通过）要求修改。
+- 代码：`_suggest()` 对 `verdict=review` 先于低分规则返回 `manual`；`_effective_suggestion()` 增加
+  `verdict` 参数，不再把 review 的 manual 映射成 `suggest_reject`（新决策/复用旧决策一致）；
+  `backfill_manual_rejects()` 只回填非 review 的 manual 决策。
+- 语义：`JEV_MANUAL_POLICY=reject` 仍作用于「未命中阈值的非 review 结果」；review=模型明确要求人看，始终留人工。
+- 测试：test_jev 56 passed（新增 review+低分、policy=reject 复用、backfill 跳过 review 用例），全量 213 passed；
+  前端 JS `node --check` 通过；config.py/前端文案同步。
+- 注意：历史已落库的 review→reject 决策不会自动回滚；需要时用 `/jev/reset` 或人工覆盖。
+
+- 其余交付范围同样通过 API 应用本地校验：0930 抖音 8,037 通过 / 188 未通过；
+  0930 视频号 4,133 / 59；10-21 视频号 64 / 0。四个交付范围当前均 0 未审。
+
+## 2026-12-03 · 本地校验补上「淡出文字」与重复短语误判
+
+- 用户抽看自动通过项：8 张人工判不通过（6 box_edge、2 box_wrong），1 张 content_repeated 人工改回通过。
+- 根因：目标评论行处于快手评论区顶部渐隐/入场动画，文字发灰；ROI 高度与 manifest 内容都正常，
+  纯 metadata 校验看不出来。8 张 ROI 灰度对比度（p95−p10）56–113，正常行约 230。
+- 修改：`_text_contrast()` + `LOCAL_VERIFY_MIN_TEXT_CONTRAST`（默认 150，0=关闭）；
+  `reason=text_faded`、note「评论文本发灰（淡出/半透明）」。
+  `_repeated_phrase()` 增加 corpus 约束：只有重复片段是 `comments.jsonl` 中的整条已知评论才算重复，
+  用户自己重复输入的短语不再误杀。
+- 验证：8 张人工不通过全部命中；content_repeated 误判项恢复通过；pytest 215 passed。
+- 0930 快手 dry-run：当前 4,639 项中 141 条自动通过会被改判为 text_faded（人工 284 行跳过）。
+  写库被权限分类器拦截，需用户在「本地校验 manifest」卡片确认应用。
+- 服务已重启加载新规则。
+
+## 2026-12-03 · 纯 JEV 判图：整帧作为 assets 发给 jev-preview
+
+- 用户决定不用本地校验，改纯 JEV；此前 state 只有元数据，模型看不到图，只能 review。
+- JEV 1.14 图片合同（官方 playground）：`model=jev-preview`，请求体 `{state, model, questions, assets}`，
+  `assets={"img1":{"type":"image","format":"jpg","data_base64":"…"}}`；引用名必须出现在 state 文本里，
+  否则上游拒绝。最多 4 张、单张 ≤4.5MB、约 2200 tokens/张。
+- 代码：`_image_asset()` 读 `abs_path` 整帧并算 sha1 指纹；state 追加
+  `图像=img1（…指纹=…）`；`payload["assets"]`；`JEV_SEND_IMAGE=1`（默认 0）、
+  `JEV_IMAGE_MODEL=jev-preview`、`JEV_IMAGE_MAX_BYTES=4500000`、`JEV_IMAGE_SOURCES=delivery`。
+- 策略：`pass` 未达阈值不再被 `JEV_MANUAL_POLICY=reject` 打成未通过；review/pass 都留人工，
+  policy 只处理未知 verdict。backfill 同步跳过 pass/hit_ok/review。
+- 实测：好图 12 张 `pass · score 8.0–9.4 · noul 0.14–0.30 · conf 0.73–0.89`；
+  人工不通过的淡出图 8 张 `reject · score 4.1–6.2 · noul 0.38–0.69`（1 张被判 pass，score 6.9 <7 被阈值挡住）。
+- 提示词 delivery-v5（发图指引）→ v6（阈值 `max_noul=0.35 / min_score=7 / min_confidence=0.70`）。
+- 端到端：`d-4e38cdc8bbcb9282` 用 v6 自动通过（score 9.1 / noul 0.21 / conf 0.89，写 `actor_type=jev`）。
+- 测试 220 passed；前端 JS `node --check` 通过；服务已重启加载代码与 .env。
+- 实跑 10-21 视频号 64 项：通过 52 / 人工 12 / 未通过 0；12 条人工多为 confidence<0.70 的保守判 pass
+  （抽看图片正常），后续可考虑把 min_confidence 降到 ~0.55。
+
+## 2026-12-03（JEV 本地/网络分工）
+
+- 用户定：**交付图和撞库图用本地代码审图，补图的审查用网络请求**。
+- 代码：`JEV_LOCAL_SOURCES`（默认 delivery,marker）→ `decide()` 短路到 `_local_decide`，
+  不调用网络；`local_verify_delivery` 扩展到 marker，按命中图与交付图的副本关系回查
+  manifest（交付文件缺失时退到同账号 manifest）；补图结果新增 `jev_review_results` /
+  `POST /api/supplement/plan/{plan_id}/jev-review`，用 `jev-preview` 发图，通过/不通过写回
+  补图结果并沿用自动补位。
+- 真实 dry-run（0930）：marker 抖音 5929 通过 / 489 不通过 / 1016 未知，快手 2219/531/579，
+  视频号 3181/239/692；未知 = 渲染补图（无 manifest）与确实不在交付树的命中，保持人工。
+- 验证：`pytest review_service/tests -q` 225 passed；前端内联 JS `node --check`；真实 8765
+  重启后 `/api/jev/status` 返回 `local_sources=[delivery,marker]`，marker dry-run 接口正常。
+
+## 2026-12-03（未通过→人工通过的原因与修复）
+
+- 审计「pass 且 before=reject」共 292 条：291 是旧 JEV 网络判图（delivery-v6 12-02 17:10 把干净图
+  判 reject），1 是本地 content_repeated（已修）。最新 3 张东方日出为 JEV 旧结论，本地代码判 pass。
+- 本地唯一误判：10粉丝团张育忠-40/31.jpg（纯表情 [666]）被 text_faded。修复：ROI 向内裁 3px
+  去掉绿框边框（短评论 p95 被边框亮线压低）+ emoji_only 跳过对比度 + is_file OSError 兜底。
+- 复核：287 条人工结论与本地 100% 一致；364 条 JEV 存量一致；243 条 text_faded 仍全部不通过。
+  pytest 227 passed。
+- 已应用：快手交付本地复审（286 通过 / 26 不通过 / 4,040 未变 / 287 人工保留）、10-21 视频号交付
+  64 全通过；状态不变，只是把来源从 JEV 覆盖为本地。现在 reviews 活跃行只剩 local 与人工。
+
+## 2026-12-03（撞库原因补全 + 补图回查，人工量下降）
+
+- 用户反馈：撞库不通过原因没有 `wrong_person` / `should_match`；需要人工的太多；看人工不通过原因。
+- 前端 `REASONS` 拆成 `marker_hit` / `marker_visible`：新增「命中账号不是名单本人」（wrong_person）、
+  「未命中但最近账号应是本人」（should_match），命中/未命中分开显示；批量按当前 kind 取列表。
+- 后端 `_marker_parts` 增加 date_part；`_marker_platform_dir` / `_marker_rendered_accounts` /
+  `_marker_rendered_entry` 回查 `seg*/users.jsonl|comments.jsonl`：账号目录 `<昵称>-<张数>` +
+  文件序号 → `pick_comments` 的评论，补出 roi/content/label。`_manifest_entry_for_marker` 不再对
+  未命中提前返回，交付副本的未命中也能读 manifest；补图则走段记录。
+- 未命中即使本地画质通过也保持未审，原因 `marker_miss_needs_human`（是否本人只能人工）；
+  `/api/jev/local_verify` 返回 `unknown_reasons`，启动页预览弹窗列出仍人工的原因。
+- 已应用 0930：抖音 6358 pass / 572 reject / 485 未命中待人工；视频号 3526/226/340；
+  快手 94 pass / 140 reject / 342 未命中待人工（其余 unchanged）。撞库命中已无待审，剩余 1,167 张
+  全为未命中图，但对应当前只有 25 个名单名（按名单批量即可）。
+- 人工撞库不通过仅 3 条：box_multi ×2、box_incomplete ×1；本地不通过 1,485 条，原因
+  text_faded 800、content_merged 685、content_repeated 23（含未命中画质问题）。
+- pytest 228 passed；前端 JS `node --check`；服务重启 8765 健康。
+
+## 2026-12-03（未通过→人工通过：整条评论本身就是已知评论）
+
+- 新一轮人工改回通过 10 条（9 条 local_verify_content_repeated、1 条 content_merged），全部是
+  交付图评论**本身重复了一句话**：如「推荐给身边人了都说好推荐给身边人了都说好」。
+- 根因：`_repeated_phrase` 只看重复片段是否在 `comments.jsonl` 语料里，而该片段恰好是同一账号
+  发过的另一条/同一条评论；`_split_into_known_comments` 同理会把「整条已知长评论」拆成两条已知评论。
+- 修复：两处都先判断 `compact in corpus`——整段正文本身就是语料里的已知评论时，不再按重复/合并
+  自动不通过。真实 131 条旧本地不通过因此改正（交付 67、撞库 64）；另把 13 条「未命中图」旧
+  content_merged 本地拒绝重置为待审（现在只需人工判断是否本人）。剩余本地拒绝仍全部维持。
+- 验证：pytest 228 passed；重启 8765 正常。
+
+## 2026-12-03（外置盘场次 + 补图计划）
+
+- 用户问「场次为什么还是只有两个」：`.env` 的 `REVIEW_INDEX_SOURCE=local` 只扫仓库 `out/`，
+  只有 0930 和 10-21；外置盘 `/run/media/puyu/C0DE6A4BDE6A39B4/out` 没有配额外根。
+- 加 `REVIEW_EXTRA_ROOTS` 后合并索引；隐藏 `.撞库合并` 目录会变成假场次，`_prune_walk` 跳过
+  `.` 开头目录。现在 20 场次 / 50 工作区，交付 65,695 / 撞库 45,098。
+- `build_commands` 原来用 `out_root / corpus`，额外根场次会指向不存在的 `repo/out`；新增
+  `_item_root()` 从 `abs_path - rel_path` 反推真实根。9-22/1019 的 `--source` 现在指外置盘，
+  0930 指仓库 `out/`，`--out` 都在 `data/review-service/supplement-runs`。
+- 按 `min_images=5 avg_images=38 target_users=214 seed=7` 建了 4 个计划；只有 0930 抖音
+  真图 8,225（人均 38.4）能匹配，补 932 张，门禁已开。9-22 抖音/视频号、1019 抖音真图人均
+  2–4 张，受假图≤真图约束，目标均值只有 6.5/8.3/11.7，门禁也未开。
+- 账号都是真实中文昵称；`--seed` 是整数出图种子。pytest 228 passed，服务已重启。
+
+## 2026-12-03（未通过→人工通过：视频号灰字 + 标点冒号）
+
+- 新一轮 16 条本地拒绝→人工通过：13 条 `text_faded` 全在视频号，对比度 85–149，图里文字完整
+  可读（视频号最新评论行本身是半透明灰字）；2 条 `content_merged` 是单条评论里的标点冒号
+  （`眼睛：已经看上了`、`15.2:1黄金转向比`）；9 条 0930 抖音重复/合并已被整段豁免修好。
+- 修复：视频号单独用 `LOCAL_VERIFY_MIN_TEXT_CONTRAST_WECHAT=60`；`_colon_merges_comment` 对
+  短框要求冒号前是长前缀（≥6 字符且 ≥4 汉字）才算合并，高框仍按冒号判。真正淡出的 32 对比度
+  评论仍拒绝。
+- 应用视频号两批本地复审：265 项改通过（8pro 107、0930 视频号 158），人工行全跳过；
+  text_faded 拒绝 1,751→1,488，视频号只剩 1 张真淡出；content_merged 1,240→1,238。
+- 新增 2 个回归用例；pytest 231 passed；8765 已重启。
+
+## 2026-12-03（补图计划界面中文化）
+
+- 用户要求补图计划设定目标不要用英文：表单标签改为 最低张数 / 平均张数 / 目标用户数 /
+  随机种子；摘要里的 min/avg/seed 也改中文；执行状态映射为 未提交/已阻塞/已入队/执行中/
+  已完成/失败，job→任务、run_status→执行状态、plan_id→计划 ID；结果页 blocked 提示同步。
+- 真实环境变量名（REVIEW_SUPPLEMENT_EXECUTOR 等）保留英文。内联 JS node --check 通过，服务已重启。
+
+## 2026-12-03（补图接上正文和名字生成）
+
+- 用户要求补图执行不只有扩图：底图不够要生成正文，用户不够要生成中文名。
+- 计划：shortage 变成 mock_users，用 make_spec.generate_names 按 seed 生成中文名，
+  `account_key=mock:<名字>`、source=mock、real=0；新增 mock_users/mock_fake_total，
+  「假≤真」只约束真实用户。target_total 含生成用户。
+- 命令：每语料 expand → body（batch_body --only-synthesized --spread --max-reuse 3
+  --geom-source 原语料）→ mock（batch_produce，names.json 写到 supplement-plans/<plan>/）。
+- 结果：supplement_results.body_text；回调 texts 或自动读 *__body/report.json；卡片/CSV
+  显示正文。mock 账号的审核/补位 cap 用计划目标，不再用真图数。
+- 修复 upstream_geom：manifest 的 segments[].out 是不可读的 /root 绝对路径时抛
+  PermissionError；现在按段名在平台目录下找 segN/comments.jsonl。
+- 真实 0930 单账号 expand 3 张后跑 batch_body，1 张过闸、2 张 RESIDUAL；pytest 236 passed，
+  8765 已重启并迁移 body_text 列。
+
+## 2026-12-03（真实用户缺口 mock 正文 + 生成池）
+
+- 用户：像「胖胖 3 真/目标 6/补 3、cap_hit+min_unmet」可直接 mock 正文——非正面底图、
+  替换成本用户名、正文 mock；要看 LLM 正文池与生成账户池；生成用户张数太多。
+- 计划新增 mock_body：cap_hit/min_unmet 且有缺口的真实用户打 mock_body 标记；旧计划默认
+  expand，API/UI 默认勾选。生成用户目标改为 min_images（5 张），不再按 avg 38。
+- 执行链新增 mock_body / mock_body_text：batch_produce --base-labels prefer_non_positive，
+  名单 exclude_dirs 排除用户自己的交付目录；batch_body --geom-source 支持 produce 清单
+  的 source 绝对路径映射（_base_cap_filter 也按 source 计数）。
+- 计划详情 pools.bodies / pools.mock_accounts；计划页「生成池」面板、mock_body_count、
+  标记筛选与 CSV mock_body 列。
+- 数据约束：本地交付 manifest labels 只有「正面」，prefer_non_positive 会回退全部；
+  想严格只用非正面底图，得让交付前保留非正面图。
+- 验证：sup-1f19d6a7ab62（0930 抖音，127 户 mock_body）命令生成正确；dry-run 排除自身目录；
+  单用户 2 张实跑 + batch_body geom matched 1628/0 missing；pytest 244 passed；8765 已重启。
+
+## 2026-12-03（假≤真可开关）
+
+- 计划新增 fake_le_real（默认 1，旧计划迁移开）；UI「假图约束 · 假图 ≤ 真图」勾选，
+  参与 dedupe。关闭时 target=max(round(sample), max(min_images, real))，不再按 2×真图截断；
+  超过真图的用户打 over_real，不再有 cap_hit/min_unmet。
+- 结果层跟随开关：materialize 截断、_active_fake_cap（自动/人工补位、恢复）、
+  _trim_fakes（删真图后裁剪）、reachable_target 都只在开启时受 real_total 限制。
+- 关闭且 fake>real 的用户自动走 mock_body；0930/抖音 sup-0deab977f26d 有 127 户
+  over_real+mock_body，胖胖 3 真→目标 38/补 35。pytest 246 passed，8765 已重启。
+- 界面补充：计划卡片显示「假图≤真图」「mock 正文」开关 pill；`/` 改 no-store，
+  避免浏览器缓存旧表单。
+- 底图口径（**后经用户纠正，以此为准**）：交付语料 `all_users_正面_3张以上` 是**交付池**；
+  **全部底图 = 直播全部评论**（含中性/负面），不是交付语料。0930/09-30 抖音交付
+  81 户/1628 张 vs 整段 623 户/2486 条（2245 正/231 中/10 负）；全量评论图未在交付树，
+  需从视频另导到 `REVIEW_ALL_COMMENTS_ROOT`。
+
+## 2026-12-03（交付池 vs 直播全部评论底图池）
+
+- 用户纠正：**全部底图 = 直播全部评论；交付语料 = 交付池**，不能混。
+- 交付池 all_users_正面_3张以上 只含正面、每户≥3正面；直播全量评论图不在交付树，
+  必须从视频用 export_user_images --labels 正面,中性,负面 --min-positive 1 另导。
+- 新增 REVIEW_ALL_COMMENTS_ROOT：布局同交付池；配置后 mock 正文优先用全量池
+  （base_pool=all_comments），否则交付池（base_pool=delivery）；排除目录也按全量池 manifest。
+- 本机 282 份 manifest 全是正面，没有现成全量池；frames/ 是带编号/全部框的调试图，不能当底图。
+- 测试 247 passed；JS ok。
+
+## 2026-12-03（服务端本机执行器 + 进度条）
+
+- 用户要求：Web 请求里直接跑出片命令，要有进度条，不要再返回「已阻塞/未配置执行器」。
+- 新增 `REVIEW_SUPPLEMENT_EXECUTOR=local`：服务内后台单 worker 串行跑 `build_commands`
+  生成的命令；`request_run` 入队后 `_enqueue_local_job`，worker 里先等行可见再执行。
+- local 执行器去掉命令的 `--quiet`，从子进程 stdout 抓 `n/m`（量素材、跑片）推子进度；
+  `supplement_jobs.progress/progress_text/log_tail` 约 0.5s 更新，前端 3s 轮询显示进度条/日志。
+- `_collect_local_produced` 按 `<结果根>/<plan>/<stage>/<account_dir>` 回收产出，body 目录
+  优先于扩图目录，再走 `job_callback` 落库（正文从 `report.json` 读）。
+- 保护：拒绝 `REVIEW_EXPAND_IN_PLACE=1`；重启时 `fail_stale_local_jobs` 把残留任务标 failed。
+- 验证：`sup-f7707ceb0efe` 4 条 mock 命令 3 秒 done/100，3 张假图+正文落库；
+  pytest 254 passed，8765 已重启。外置盘未挂载导致索引报错，与本次改动无关。
+
+
+## 2026-12-03（expand_plan 缺账导致本地执行失败）
+
+- 现网报错：`[3/12] expand` 读 `<语料>/expand_plan.json` 失败；仓库 `out/` 副本只有
+  manifest，没有 P1 账（P1 账原本在跑批机/外置盘）。
+- `build_commands` 现在检查语料根，缺 `expand_plan.json` 时先在 expand 前插
+  `expand_plan` 段：`expand_produce --mode plan --seed --min-images`。只写账与
+  `expand_measure_timings.jsonl`/`expand_pairs.jsonl`，不动图片；已有账则跳过。
+- 本机执行器对 `writes_source` 命令加保护：源在 OSS 根（`settings.oss_results_root`
+  或 `~/oss-bucket`）时拒绝，提示改用本地副本或 callback。
+- 已手工为 0930/抖音 10-01/10-02/10-03/10-04/10-06 五段补账并验证成功；
+  集成测试改为按 stage 找 expand（首条现在是 expand_plan）；pytest 254 passed。
+
+## 2026-12-03（补图缺 4,833 的根因：expand 账与服务端目标不一致）
+
+- 现象：`sup-e117a72d5aa2` 真图 7,283、目标假图 4,958，只出 125，缺 4,833。
+- 根因：expand P1 默认 `T=max(5,ceil(1.6×自图))` 给全语料排片；真图多的大户
+  （悸动-137 等，服务端 fake=0）拿走 482/651/941 个 jobs，真正缺图的小户
+  （13秀-5/胖胖-3）jobs=0。`--only` 只过滤已排的 job，不能补出没排的片。
+  6 段 expand 实排 348 张（09-30/10-01 是 0），body 闸后只剩 125 张。
+- 修复：expand_produce P1 新增 `--targets-json {dir: target}`，只规划列出的用户、
+  按目标总张数算缺口；`build_commands` 每语料写 `targets_<slug>.json` 并先跑
+  `expand_plan` 段（已有旧账也重排）。本机执行器仍拒绝在 OSS 语料根补账。
+- 验证：10-01 三户目标 32/56/38，排片 27/53/35，short=0；13秀-5 预演 2 张成功；
+  pytest 254 passed。
+- 注意：计划已 done，页面禁用执行；要重跑需强制重新生成计划或 API force:true。
+
+## 2026-12-04 · rows.jsonl 行级直出 mock 方案 + 沙箱估数
+
+- 沙箱（data/supplement-estimate/，不动源语料/服务库）复跑计划 sup-e117a72d5aa2：
+  目标假图 4,958（147 户）；expand 实排 2,431；正文闸后 694（14%）。
+  57 户无徽章（no_sprite）= 2,116 张直接为 0；无句子 730 张。
+- rows.jsonl 行级容量：干净画面 7,132；可 mock 行位 85,073（11.9 行/画面）；
+  唯一评论 12,342。目标/画面 = 0.70，容量不是瓶颈。
+- 方案：直播视频抽帧 → 擦气泡内墨迹（保气泡底/描边/表情）→ 写名字（徽章或无徽章贴左）+ 正文按气泡宽选句 → 像素闸。
+- 示意修版：视频 t = 流水线 t − 59.2s（10-04 seg1）；徽章按目标自然宽度整颗贴；
+  正文不得越出气泡。方案页 data/supplement-estimate/rows-mock-方案.html（本地，含昵称，勿提交）。
+
+## 2026-12-04 · rows_mock 六段实跑结果
+
+- 六段全量：5,040/5,040（每段 need=done，short_users 全空），约 15 分钟（5 段并发）。
+- 验收（加 gap 闸后重跑）：green_remnant=0、dup_name=0、gap_bad=0；fill_median 0.85–0.90；
+  fill<0.8 共 110；bodies_unique 79–275/段（改为 80–100% 带随机后不再塌缩）。
+- 关键教训：选择目标行时用 same_name（raw==name 或去数字后==name），且同画面目标户
+  另有真评论时跳过整张画面（否则同名重复）；绿框检测必须 int16（uint8 R+60 溢出）。
+- 多行评论：选中行若与下一 OCR 行间距 >32px，说明 OCR 漏读续行，只擦/框第一行会在绿框下
+  残留原句 → gap_ok 只允许 8–32px 且必须有下一行。
+
+## 2026-12-04 · 10-19~10-24 全量直播数据 rows_mock
+
+- targets 193 户/6,311 缺口（只读 DB 导出），画布池 3,645 张交付图 / 3,308 唯一画面；
+  `--passes 3` 多轮 + owner-first，实出 6,311/6,311，最多同画面 2 张。
+- 验收：dup_target_canvas=0、dup_canvas_row=0、green_remnant=0（屏蔽 y<640）、
+  fill_median 0.89、bodies_unique 292、short 全空。
+- 教训：多轮输出必须按 (户,画面) 与 (画面,行) 双去重，否则首版出现 169 个同户同画面重复；
+  验收扫绿框要排除视频区，否则“央视财经/直播”角标会误报为绿框残留。
+
+## 2026-12-04 · 12,060 帧视频重抽 → 全量出片
+
+- livepipe 的 t 是「解码帧号/fps」，VFR 录屏下与真实 pts 漂移；必须 ffprobe 逐帧 pts 表
+  按 idx=round(t×fps) 反查后 -ss pts[idx] 抽帧。验证：与标注帧比画面顶部灰度差 <4。
+- 12,060 帧重抽 0 失败；rows_mock 全量跑 6,311/6,311，6,311 个唯一画面、每帧 1 张、
+  重复 0、绿框 0、fill 中位 0.892、正文 292 种。
+- 四段视频统一在 OSS `直播录屏/10.20上午/抖音/奇瑞汽车/`；本机副本 12GB 在
+  /home/puyu/livepipe_videos/10.20上午/。goofys 挂载会 ENOTCONN，需 fusermount3 -uz 重挂。
+
+## 2026-12-05 · 交付包与 OSS
+
+- 最终交付结构按客户示例：场次/平台/平台-账号/平台+昵称+总张数/1..N.jpg；真图在前补图在后。
+- q80 JPEG：7,736 张 845MB → zip 803MB；OSS 落在 直播产生结果/2026-1019-1024奇瑞创新大会/抖音/交付/。
+- 说明页 data/rows-mock/2026-1019-1024/交付说明.html（含 2 张示例图，本地/OSS 各一份）。
+
+## 2026-12-05 · 审图台交付导出
+
+- 「交付导出」= 真图（supplement_results real → items.abs_path）+ 补图（fake 且 file_rel
+  存在；rejected 排除；默认含 pending）→ `<场次>/<平台>/[<平台>-<渠道>]/<平台>+昵称+张数/N.jpg`。
+- 后台单 worker（daemon 线程 + queue）串行跑，进度落 `delivery_exports`；zip 用
+  `ZIP_STORED`（JPEG 无需再压缩），打包后删中间目录，只留 zip；保留最近 3 份。
+- 没有 done 计划时退回只导交付树真图；多子账号按 `sub_account` 分目录。
+- 验证小计划 sup-f7707ceb0efe：2 户 9 张 → 1.1MB zip；HTTP 创建→轮询→下载全通。
+- 环境坑：本机 `socks://127.0.0.1:7897` 代理会让集成测试的 httpx health check 失败，
+  跑集成测试前 `env -u all_proxy -u http_proxy ... NO_PROXY=127.0.0.1,localhost`。
+
+## 2026-12-05 · 交付导出渠道账号
+
+- 渠道账号 = 审图台「帐户」= `items.sub_account`，不手填。导出按每个账号真实图的
+  sub_account 自动分 `<平台>-<子账号>`；生成账号无真图时用计划内唯一子账号或请求兜底值。
+- `GET /api/delivery/sub-accounts?plan_id=` 或 `?session=&platform=` 列出子账号与数量。
+
+## 2026-12-05 · live-audit.cantotimes.com 公网 HTTPS
+
+- `live-audit.cantotimes.com` A 记录 → work1（47.93.88.128）；证书 SAN 还含 `www.`，
+  但 www 没有 DNS 记录。
+- 服务器上审图台：`/root/LiveMonitorMockScale/.venv-review` + systemd
+  `review-service.service`（enabled）；`.env` 用 `REVIEW_INDEX_SOURCE=oss`（OSS 交付
+  106,175 / 撞库 30,225），`REVIEW_HOST=127.0.0.1:8765`、`REVIEW_COOKIE_SECURE=1`、
+  `REVIEW_PUBLIC_BASE=https://live-audit.cantotimes.com`。
+- nginx 站点 `/etc/nginx/sites-available/live-audit.conf`：80 → 443 301，443 TLS 反代
+  8765；证书放 `/etc/nginx/ssl/live-audit.cantotimes.com.{pem,key}`（pem 含中间证书）。
+- 外网打不开的坑是 **firewalld**：work1 默认只放行 22/tcp。加
+  `--permanent --add-service=http/https` 并 reload 后公网可访问；ufw inactive、
+  iptables INPUT ACCEPT，排障时先看 firewalld。
+- 验证：HTTPS 200（verify=0）、HTTP 301、`/api/health` ok、未登录 API 401；
+  nginx/review-service/firewalld 均 enabled。
+
+## 2026-12-05 · 线上补图跑批 job-1368e7e54117
+
+- `REVIEW_SUPPLEMENT_EXECUTOR=callback` 且没有外部 worker ⇒ 任务永远 queued；
+  页面再点执行只会新建任务。要跑就手动在两台执行机跑 `commands_json` 里的命令再回调。
+- 执行机：`.168`（work1 内网 172.16.1.168）跑 QQ汽车；`.169`（172.16.1.169，root 同密码）
+  并行跑奇瑞汽车 + 风云新能源。脚本与日志在 `/root/supp/c{0,1,2}.sh|.log`。
+- 服务器（HEAD）`expand_produce.py` 不认 `--targets-json`，而 `supplement.py` 会生成它；
+  已把本机 `mock_scale` 的 7 个代码/配置文件同步到两台（`.168` 备份 `/root/supp/backup`）。
+- 两台都缺 `fonts-noto-cjk`，不装则 expand 全部 `FontNotFoundError`、出片 0。
+- 结果：expand 1,156 张（871/78/207），body 成功 71 张（18/1/52，大量 EMOJI_ONLY）；
+  回调 done 后 906 真 + 615 假，再按「body 优先 + expand 补位」补到 **906 真 + 1,158 假 / 37 户**；
+  计划目标 6,444，缺口 5,286 来自 `base_cap=3`/`per_target_per_base=2` 与底图池容量。
+- `build_commands` 的 expand 命令没有 `out` 字段，`_collect_local_produced` 扫不到；
+  body 有成品就整体覆盖，需按账号做「不足补 expand」。
+
+## 2026-12-05 · 补图字体/颜色诊断
+
+- 字体是全局一套 `NotoSansCJK-Medium.ttc · face 2(SC)`。按真实墨迹高度对齐量宽度比：
+  抖音 1.128、视频号 1.005、快手 1.057、微博 1.169（各 12 条纯中文单行）⇒ 必须按平台
+  配字体；只缩字号会改字高。
+- 颜色取 `_core_color_of` = 墨迹最亮 25% 均值；名字段排除 emoji，正文段不排除。
+  实拍污染：白正文「高端大气上档次👍👍」→ #FCF0D5；「666」→ #F47A46；
+  浅蓝名字「温暖我的阳光」→ #CED8BC；「读你💎」→ #CEDDCC；生成图正文白 → #F9FDF8。
+- 方案 HTML：`mock_scale/docs/补图字体与颜色方案.html`（真实昵称截图，已 gitignore）。
+  取色改为文字像素中位数 + 平台色板吸附 + `self_body_color` 用户级固定 + 半透明 α。
+- 补图结果画廊：`mock_scale/docs/补图结果-2026-10-24抖音.html`（52 张裁切：每账号 1 张
+  正文替换 + 1 张扩图；含 KPI 与审图台入口，已 gitignore）。
+- 方案文档已补第 3 节「这次跑出来的结果」：2 张标注图 + 8 张实际裁切，数据
+  1,156 扩图 / 71 正文替换 / 1,158 落库 / 37 户 / 缺口 5,286。
+
+## 2026-12-05 · 字体/颜色方案落地：颜色修好了，字体“宽 12.8%”复核不出来
+
+- 代码：新增 `core/platform_style.py`（平台字体档案 + 标准色 + ΔE≤6 吸附）；
+  `inkmask.text_core_color()`（剔 emoji 列/绿框，核心像素中位数）；
+  `body_text.measure_body(platform=)` 正文取色 + 白底兜底；
+  `batch_body --body-color-map` / 自动读 expand_plan 的 `self_body_color`；
+  `expand_produce` plan 阶段写 `self_body_color`。
+- 结果页：`mock_scale/docs/补图字体与颜色-结果.html`（已 gitignore，含真实昵称）。
+- 颜色：10-24 快手样张「日月987」正文旧 #FCEAB8（ΔE 27.5）→ 新 #FDFCFF（ΔE 1.8）→
+  吸附 #FFFFFF；名字 #F4E1B3 → #EDD6A2（ΔE 5.3）。本机 400 张带 emoji 正文：
+  24 张 ΔE>6，23 张回纯白，0 张变差（1 张淡入帧从奶油改善到棕色但未到白）。
+  10-24 正文替换 9 张样张：7 张吸附 #FFFFFF，2 张多行/彩字保留。
+- 字体：按出片口径（同**墨迹字高**）复核 1.013（方案 00_0）/ 1.015（二哥 05 vs 06）/
+  本机 500 条中位 1.011；不是方案写的 1.128 ⇒ 本轮**不启用** 0.887 横向压缩。
+  字体档案机制已接好，等授权字体放进 `~/.local/share/fonts/platform/`。
+- 坑：emoji 框在正文左侧时 `exclude_cols[lo:hi]` 的 hi 为负会退化成整段排除；
+  已夹到 `[0,width]` 并加 `hi>lo`，见 buglog 2026-12-05 条目。
+- 验证：`pytest review_service/tests/test_batch_body_selection.py test_supplement.py` 64 passed。
+
+🚀 下一步
+
+- 若要继续追字体：先拿方案测量 1.128 的原始样本，确认口径；或装授权平台字体后
+  用 `platform_style.describe()` 看回退/校准状态。
+- 颜色：补图线重跑时可在结果页/报告里对比 `region.color` 与 `self_body_color`；
+  审图台结果页可加「正文色」列。
+
+## 2026-12-05 · 按方案结果 vs 真图（用户要的对比页）
+
+- 新页 `mock_scale/docs/补图字体与颜色-真图对比.html`（gitignore）：
+  抖音 二哥（交付树真图 / 现行补图 / 方案 0.887+标准色）、抖音「支持奇瑞」
+  （真图 / 现行 Noto / 方案 0.887）、正文/名字色对照。
+- 名字只量**墨迹（不含徽章/冒号）**并按同字高归一：现行/真图 = 1.017，
+  方案 0.887 后 = 0.902（比真图窄约 10%）。方案里 12.8% 在本样本只复现 1.7%；
+  之前用「名字+徽章」的整段 bbox 量出的数不可比。
+- 颜色：真图名字 (170,214,225) 与 #AADEF0 ΔE=4.9（吸附）；正文 #F9FDF8 → #FFFFFF。
+- 生成脚本 `mock_scale/eval/style_compare.py`。
+
+## 2026-12-05 · 用户纠正：字重不对，真图更粗
+
+- `config.FONT_WEIGHT` Medium → **Bold**；`FONT_PATHS` 首选 `NotoSansCJK-Bold.ttc`；
+  `platform_style.FALLBACK_FONT` 同步 Bold。全链路 `draw_text.load_font` 默认 Bold。
+- 对比页新增「现行 Medium / 方案 Bold / 方案 Bold+0.887」三列：
+  名字同字高宽度比 1.017 / **0.975** / 0.902；Bold 笔画密度与真图接近。
+- 结论：先只换字重；0.887 叠加会偏窄，等更多真图/补图配对再定。
+- 测试 72 passed（batch_body/supplement/delivery）。
+
+## 2026-12-05 · 用直播 jsonl/json 跑补图：间距与卡片验证
+
+- 新页 `mock_scale/docs/直播数据补图_间距与卡片.html`（gitignore）：抖音/视频号/快手
+  各一条真实底图，走 `replace_username` + `batch_body`，不合成整行。
+- 实测：抖音 用户名↔冒号 3→3、冒号↔正文 14→14、右侧改动 0；
+  视频号 3→3 / 15→15 / 0；快手 5→5 / 16→16 / 0。字体 NotoSansCJK-Bold。
+- 修复：`load_geoms` 所有平台都读上游 geom；expand manifest 写 `tail_shift`；
+  `batch_body._shift_geom` 平移冒号/正文/表情；geom 存在时按名字窗口饱和列扩槽位；
+  `_estimate_bg` 外圈众数优先（Bold 白字占满框）；`region_ink` 忽略荧光绿。
+- 数据源：`data/rows-mock/.../seg*/rows.jsonl` + frames；
+  `/home/puyu/livepipe_batches/.../{视频号,快手}/all_users.../manifest.json + comments.jsonl`。
+- 微博本机无直播数据，同一代码/`weibo` profile 可直接跑。
+- 测试 72 passed。
+
+## 2026-12-05 · 快手多样例（8 条）
+
+- 新页 `mock_scale/docs/快手补图_多样例.html`（gitignore）：8 个不同快手账号，
+  每条都走 manifest.json + comments.jsonl + 交付图，只换用户名 + 正文。
+- 8/8 两段间距不变、ROI 右沿之外改动 0；名字长度从「小兰」到「TEL人间十二月」，
+  正文来自 bodies.jsonl（共享 used 表，避免整页重复同一句）。
+- 脚本 `mock_scale/eval/kuaishou_samples.py`；字体 NotoSansCJK-Bold。
+
+## 2026-12-05 · 按平台分字重（用户纠正）
+
+- 用户：抖音要加粗，快手不用；其他平台要复核。
+- 审计页 `mock_scale/docs/四平台字重对照.html`（gitignore）：fill/stroke 两种尺子，
+  抖音 Bold、视频号 Medium、快手 Medium、微博 Bold。
+- 代码：`FontProfile.weight`；`draw_text.load_font/resolve_font_path/fit_font_size/
+  plan_name` 加 weight；`replace_username`/`replace_body`/`batch_body`/`expand`
+  （fit_font_size_for/expected_width/calibrate_width_k/allocate）全链路按平台传字重。
+- 快手样例会显示 Medium（不是 Bold）；测试 72 passed。

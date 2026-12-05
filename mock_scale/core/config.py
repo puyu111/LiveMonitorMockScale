@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 from pathlib import Path
 
 # --------------------------------------------------------------------------
@@ -34,6 +35,18 @@ PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 2026-10-27 合并进 `LiveMonitorMockScale` 后，管线七件与运行配置层统一放在 `core/`，
 `data/`、`outputs/` 仍在 mock_scale 工程根上 ⇒ `.parent.parent` 的语义不变。
 它同时是**运行配置 JSON 里相对路径的基准**（见 `runconfig.py`）。"""
+
+# 仓库级 .env（与 livepipe / review_service 共用）：被 review_service 以子进程拉起时
+# 环境已继承；直接 `python3 core/...` 时在这里补加载（只补缺失项，真实环境优先）。
+_REPO_ROOT = PROJECT_ROOT.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.append(str(_REPO_ROOT))
+try:
+    import envconfig
+
+    envconfig.autoload()
+except ImportError:  # 独立拷走 mock_scale 时仍可运行
+    pass
 
 DEFAULT_INPUT_DIR: Path = PROJECT_ROOT / "data"
 """默认输入目录 —— 沿用用户已经放好的 ``data/``（8 张真实语料截图）。"""
@@ -511,10 +524,12 @@ BODY_ERASE_PAD_BOTTOM: int = 4
 # --------------------------------------------------------------------------
 
 FONT_WEIGHT: str = "Medium"
-"""字重。work/test 在 n=1 上实测 Medium 最接近直播 UI 的字形粗细。"""
+"""默认字重（没有平台档案时的回退）。2026-12-05 按平台分档：
+抖音/微博用 Bold，视频号/快手用 Medium——具体见 ``core/platform_style.py`` 的
+``FONT_PROFILES[*].weight``；这里只给不经过平台档案的旧入口兜底。"""
 
 FONT_PATHS: tuple[str, ...] = (
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc",
+    f"/usr/share/fonts/opentype/noto/NotoSansCJK-{FONT_WEIGHT}.ttc",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "C:/Windows/Fonts/msyh.ttc",
     "/System/Library/Fonts/PingFang.ttc",

@@ -56,8 +56,10 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import random
 import sys
 import time
+from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -67,6 +69,7 @@ import batch_produce  # noqa: E402
 import body_text  # noqa: E402
 import config  # noqa: E402
 import platforms  # noqa: E402
+import platform_style  # noqa: E402
 import replace_body  # noqa: E402
 import runconfig  # noqa: E402
 import upstream_geom  # noqa: E402
@@ -109,6 +112,120 @@ DEFAULT_MAX_REUSE: int = 3
 十来条；不限次会看到「隔音超出预期」刷满一屏 —— 那不是 mock，那是穿帮。
 """
 
+DEFAULT_SEED: int = 20260930
+"""目录轮转排序的种子（只影响先处理谁，不影响单张结果）。"""
+
+
+def _shift_geom(geom: dict, shift: int) -> dict:
+    """把底图 geom 按扩图阶段的尾巴位移 ``shift`` 平移到扩图上。
+
+    扩图只改用户名：新名字宽度变化时，``shift_tail`` 把「冒号 + 正文」整块平移，
+    但**名字左沿/徽章不动**。正文阶段如果直接拿底图 geom 去量扩图，冒号与正文会
+    错位 ``shift`` 像素 —— 实测表现就是「正文离冒号的距离变了」，严重时还会把右侧
+    卡片当正文擦掉。本函数只挪冒号/正文侧，不挪名字/徽章侧。
+    """
+    if not geom or not shift:
+        return geom
+    g = {k: (dict(v) if isinstance(v, dict) else v) for k, v in geom.items()}
+    tb = g.get("text_box")
+    if isinstance(tb, (list, tuple)) and len(tb) == 4:
+        # 名字左沿不动，正文右沿跟着尾巴走
+        g["text_box"] = (int(tb[0]), int(tb[1]), int(tb[2]) + shift, int(tb[3]))
+    cb = g.get("colon_box")
+    colon_left = None
+    if isinstance(cb, (list, tuple)) and len(cb) == 4:
+        colon_left = int(cb[0])
+        g["colon_box"] = (colon_left + shift, int(cb[1]), int(cb[2]) + shift, int(cb[3]))
+    emos = []
+    for e in g.get("emojis") or []:
+        if isinstance(e, dict):
+            b = e.get("box")
+            if isinstance(b, (list, tuple)) and len(b) == 4 and colon_left is not None:
+                if int(b[0]) >= colon_left:      # 冒号右侧的表情跟着正文走
+                    e = {**e, "box": (int(b[0]) + shift, int(b[1]),
+                                      int(b[2]) + shift, int(b[3]))}
+            emos.append(e)
+        else:
+            emos.append(e)
+    if emos:
+        g["emojis"] = emos
+    return g
+
+
+def _manifest_images(source: Path) -> dict[str, dict]:
+    """``manifest.json`` → ``{rel: image_entry}``（没有 manifest 时为空）。"""
+    path = source / "manifest.json"
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if isinstance(data.get("images"), list):  # batch_produce 输出清单
+        return {str(im.get("file") or im.get("rel") or ""): im for im in data["images"]}
+    return {str(im.get("rel") or ""): im for u in data.get("users", []) for im in u.get("images", [])}
+
+
+def _synthesized_rels(source: Path) -> set[str]:
+    """扩图 ``origin=synthesized`` 条目；mock 产出清单则全部都是新图。"""
+    path = source / "manifest.json"
+    if not path.is_file():
+        return set()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return set()
+    if isinstance(data.get("images"), list):  # batch_produce output manifest
+        return {str(im.get("file") or im.get("rel") or "") for im in data["images"] if im}
+    return {
+        rel for rel, im in _manifest_images(source).items()
+        if rel and im.get("origin") == "synthesized"
+    }
+
+
+def _spread_rels(rels: list[str], seed: int) -> list[str]:
+    """按**账号目录轮转**排序：相邻两张尽量来自不同文件夹。
+
+    正文替换和名字替换一样，连着处理同一个人的几张会得到同头像/同背景的成品；
+    先把目录打乱，再轮流从每个目录取一张。
+    """
+    by_dir: dict[str, list[str]] = defaultdict(list)
+    for rel in rels:
+        by_dir[str(Path(rel).parent)].append(rel)
+    dirs = sorted(by_dir)
+    rng = random.Random(seed)
+    rng.shuffle(dirs)
+    for d in dirs:
+        rng.shuffle(by_dir[d])
+    queues = {d: deque(by_dir[d]) for d in dirs}
+    live = deque(dirs)
+    out: list[str] = []
+    while live:
+        d = live.popleft()
+        out.append(queues[d].popleft())
+        if queues[d]:
+            live.append(d)
+    return out
+
+
+def _base_cap_filter(rels: list[str], entries: dict[str, dict], cap: int) -> tuple[list[str], int]:
+    """Limit how often one ``base_from`` image seeds generated bodies (0 = off)."""
+    if cap <= 0:
+        return rels, 0
+    used: Counter = Counter()
+    kept: list[str] = []
+    dropped = 0
+    for rel in rels:
+        entry = entries.get(rel) or {}
+        # 扩图清单用 base_from；batch_produce 清单用 source（绝对路径）—— 两者都算「同一张底图」。
+        base = str(entry.get("base_from") or entry.get("source") or rel)
+        if used[base] >= cap:
+            dropped += 1
+            continue
+        used[base] += 1
+        kept.append(rel)
+    return kept, dropped
+
 
 # --------------------------------------------------------------------------
 # 句子库
@@ -141,6 +258,7 @@ def load_bodies(path: Path) -> list[str]:
 
 def choose_plan(
     texts: Sequence[str], region: body_text.BodyRegion, used: dict[str, int], max_reuse: int,
+    *, font_weight: Optional[str] = None,
 ) -> tuple[Optional[replace_body.BodyPlan], int]:
     """挑最贴的一条：**第一行宽度差最小**的胜出。
 
@@ -154,7 +272,7 @@ def choose_plan(
     for text in texts:
         if used.get(text, 0) >= max_reuse:
             continue
-        plan = replace_body.plan_body(text, region)
+        plan = replace_body.plan_body(text, region, font_weight=font_weight)
         if plan is None:
             continue
         feasible += 1
@@ -314,12 +432,20 @@ def verify(
 
 def process_one(
     frame, rel: str, geom: dict, texts: Sequence[str], used: dict[str, int],
-    max_reuse: int,
+    max_reuse: int, *, platform: Optional[str] = None,
+    body_color: Optional[tuple[int, int, int]] = None,
+    font_weight: Optional[str] = None,
 ) -> dict:
-    """处理一张图：量 → 挑 → 擦 → 写 → 验。返回报告里的那一条（可能带 ``image``）。"""
+    """处理一张图：量 → 挑 → 擦 → 写 → 验。返回报告里的那一条（可能带 ``image``）。
+
+    ``body_color`` = 目标用户自己的正文色（扩展计划里的 ``self_body_color``）；
+    给了就**钉死**用它，不再逐张按底图取色（同一用户跨图颜色一致）。
+    """
     record: dict = {"rel": rel, "status": "ok", "reason": "", "text": "", "gates": [], "metrics": {}}
 
-    region = body_text.measure_body(frame, geom)
+    region = body_text.measure_body(frame, geom, platform=platform)
+    if font_weight is None:
+        font_weight = platform_style.font_profile_for(platform).weight
     record["metrics"]["body"] = {
         "line_count": region.line_count,
         "widths": [line.width for line in region.lines],
@@ -332,14 +458,16 @@ def process_one(
         record["reason"] = region.reason
         return record
 
-    plan, feasible = choose_plan(texts, region, used, max_reuse)
+    plan, feasible = choose_plan(texts, region, used, max_reuse, font_weight=font_weight)
     record["metrics"]["feasible"] = feasible
     if plan is None:
         record["status"] = "no_candidate"
         record["reason"] = "没有句子能落在这一行的宽度上"
         return record
 
-    new_frame, plan, residual = replace_body.replace_body(frame, region, plan.text)
+    new_frame, plan, residual = replace_body.replace_body(
+        frame, region, plan.text, color=body_color, font_weight=font_weight,
+    )
     if new_frame is None:  # pragma: no cover - plan 已过，replace 里同一判据不会再拒
         record["status"] = "no_candidate"
         record["reason"] = "plan 过了但替换拒绝（判据不一致，属 bug）"
@@ -382,11 +510,32 @@ def build_parser() -> argparse.ArgumentParser:
         "--geom", type=Path, default=None,
         help="上游几何 JSON（不给就依次试 <source>/geom.json、交付树 manifest 自动重建）",
     )
+    p.add_argument(
+        "--geom-source", type=Path, default=None,
+        help="从这份原始语料重建几何，再按扩图 manifest 的 base_from 映射到扩展图",
+    )
     p.add_argument("--bodies", type=Path, default=None, help="句子库（默认 mock/data/bodies.jsonl）")
     p.add_argument("--out", type=Path, default=None, help="预演树写到哪（必填；不能是语料目录）")
     p.add_argument("--platform", default=None, help="平台键（决定黑名单怎么生效，默认 generic）")
+    p.add_argument(
+        "--body-color-map", type=Path, default=None,
+        help="逐用户正文色 JSON：{\"用户目录\": [R,G,B]}；给了就钉死，不再逐张取色",
+    )
     p.add_argument("--limit", type=int, default=None, help="只跑前 N 张（0 = 全量）")
     p.add_argument("--max-reuse", type=int, default=None, help="同一句最多用几次（默认 3）")
+    p.add_argument(
+        "--only-synthesized", action="store_true", default=None,
+        help="只处理 manifest 里 origin=synthesized 的扩图新增条目（补图正文阶段）",
+    )
+    p.add_argument(
+        "--spread", action=argparse.BooleanOptionalAction, default=None,
+        help="按账号目录轮转处理（默认开；`--no-spread` 关闭）",
+    )
+    p.add_argument("--seed", type=int, default=None, help=f"目录轮转种子（默认 {DEFAULT_SEED}）")
+    p.add_argument(
+        "--max-base-reuse", type=int, default=None,
+        help="同一张 base_from 最多生成几篇正文（0 = 不限，默认 0）",
+    )
     p.add_argument(
         "--blacklist", action=argparse.BooleanOptionalAction, default=None,
         help="套用 source_blacklist.json（默认开）",
@@ -405,11 +554,17 @@ def build_parser() -> argparse.ArgumentParser:
 DEFAULTS: dict = {
     "source": None,
     "geom": None,
+    "geom_source": None,
     "bodies": None,
     "out": None,
     "platform": "generic",
+    "body_color_map": None,
     "limit": 0,
     "max_reuse": DEFAULT_MAX_REUSE,
+    "only_synthesized": False,
+    "spread": True,
+    "seed": DEFAULT_SEED,
+    "max_base_reuse": 0,
     "blacklist": True,
     "format": "png",
     "dry_run": False,
@@ -456,6 +611,57 @@ def _summary(records: list[dict]) -> dict:
     }
 
 
+def _load_body_color_map(path: Optional[Path]) -> dict[str, tuple[int, int, int]]:
+    """读逐用户正文色 JSON；值必须是 3 个 0~255 的整数。"""
+    if path is None:
+        return {}
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"正文色表读不了：{path}（{exc}）") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"正文色表必须是 JSON 对象：{path}")
+    out: dict[str, tuple[int, int, int]] = {}
+    for key, value in raw.items():
+        if (isinstance(value, (list, tuple)) and len(value) == 3
+                and all(isinstance(v, int) and 0 <= v <= 255 for v in value)):
+            out[str(key)] = (int(value[0]), int(value[1]), int(value[2]))
+    return out
+
+
+def _load_expand_plan_body_colors(path: Path) -> dict[str, tuple[int, int, int]]:
+    """从 expand_plan.json 的 ``users[].self_body_color`` 建逐用户正文色表。
+
+    键同时收 ``dir``（用户目录）和 ``name`` / ``raw_name``（显示名），因为
+    batch_body 的 rel 第一段是用户目录；不同入口的目录命名可能带/不带 ``-N``。
+    """
+    try:
+        plan = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    out: dict[str, tuple[int, int, int]] = {}
+    for user in plan.get("users") or []:
+        if not isinstance(user, dict):
+            continue
+        color = user.get("self_body_color")
+        if not (isinstance(color, (list, tuple)) and len(color) == 3):
+            continue
+        rgb = tuple(int(v) for v in color)
+        for key in (user.get("dir"), user.get("name"), user.get("raw_name")):
+            if key:
+                out[str(key)] = rgb
+    return out
+
+
+def _body_color_for(rel: str, color_map: dict[str, tuple[int, int, int]]):
+    """在一张图的相对路径上找目标用户的正文色：先按目录名，再按去序号的名字。"""
+    user_dir = Path(rel).parts[0] if Path(rel).parts else ""
+    if user_dir in color_map:
+        return color_map[user_dir]
+    base = user_dir.rsplit("-", 1)[0] if "-" in user_dir else user_dir
+    return color_map.get(base)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -465,6 +671,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     args.source = runconfig.path(args.source)
     args.geom = runconfig.path(args.geom)
+    args.geom_source = runconfig.path(args.geom_source)
     args.bodies = runconfig.path(args.bodies)
     args.out = runconfig.path(args.out)
 
@@ -480,11 +687,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         LOGGER.error("语料根不对：%s（--source 指一个目录）", args.source)
         return 2
     try:
-        geom_src = upstream_geom.load(args.source, args.geom)
+        geom_src = upstream_geom.load(args.geom_source or args.source, args.geom)
     except upstream_geom.GeomError as exc:
         LOGGER.error("%s", exc)
         return 2
     items_in = geom_src.items
+    if args.geom_source:
+        # 扩图 manifest 的 origin=synthesized 条目带 base_from（原图 rel）；
+        # 扩出来的图与原图同框，直接把原图几何搬过去。
+        manifest_images = _manifest_images(args.source)
+        mapped: dict[str, dict] = {}
+        for rel, image in manifest_images.items():
+            base = str(image.get("base_from") or "")
+            if not base and image.get("source"):
+                try:
+                    base = Path(str(image["source"])).resolve().relative_to(
+                        Path(args.geom_source).resolve()
+                    ).as_posix()
+                except (OSError, ValueError):
+                    base = ""
+            if base in geom_src.items:
+                mapped[rel] = _shift_geom(geom_src.items[base], int(image.get("tail_shift") or 0))
+        items_in = mapped
     bodies_path = args.bodies or (config.PROJECT_ROOT / "mock" / "data" / "bodies.jsonl")
     try:
         texts = load_bodies(bodies_path)
@@ -505,6 +729,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.platform not in platforms.PROFILES:
         LOGGER.error("不认识的平台 %r（认得的：%s）", args.platform, sorted(platforms.PROFILES))
         return 2
+    try:
+        body_color_map = _load_body_color_map(args.body_color_map)
+    except ValueError as exc:
+        LOGGER.error("%s", exc)
+        return 2
+    if not body_color_map and args.geom_source:
+        # 补图线：扩图计划里已经按用户汇总了 self_body_color，直接拿来钉死。
+        plan_path = Path(args.geom_source) / "expand_plan.json"
+        if plan_path.is_file():
+            body_color_map = _load_expand_plan_body_colors(plan_path)
+    if body_color_map:
+        LOGGER.info("正文色表：%d 个用户钉死颜色", len(body_color_map))
     blacklist: dict[str, str] = {}
     if args.blacklist:
         try:
@@ -517,6 +753,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from PIL import Image
 
     rels = sorted(rel for rel in items_in if (src / rel).is_file())
+    manifest_images = _manifest_images(src)
+    if args.only_synthesized:
+        synthesized = _synthesized_rels(src)
+        rels = [rel for rel in rels if rel in synthesized]
+        LOGGER.info("只处理扩图新增条目：%d 张", len(rels))
+    if args.spread:
+        rels = _spread_rels(rels, args.seed)
+    if args.max_base_reuse > 0:
+        rels, dropped = _base_cap_filter(rels, manifest_images, args.max_base_reuse)
+        if dropped:
+            LOGGER.info("同一底图正文上限 %d：跳过 %d 张", args.max_base_reuse, dropped)
     if args.limit > 0:
         rels = rels[: args.limit]
     LOGGER.info("几何 %s", geom_src.describe())
@@ -537,7 +784,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "text": "", "gates": [], "metrics": {},
             })
             continue
-        record = process_one(frame, rel, items_in[rel], texts, used, args.max_reuse)
+        record = process_one(
+            frame, rel, items_in[rel], texts, used, args.max_reuse,
+            platform=args.platform,
+            body_color=_body_color_for(rel, body_color_map),
+        )
         if record["status"] == "ok":
             used[record["text"]] = used.get(record["text"], 0) + 1
             if not args.dry_run:
@@ -603,6 +854,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         },
         "bodies": str(bodies_path),
         "max_reuse": args.max_reuse,
+        "only_synthesized": args.only_synthesized,
+        "spread": args.spread,
+        "seed": args.seed,
+        "max_base_reuse": args.max_base_reuse,
         "format": args.format,
         "gates": {
             "right_edge_ratio": GATE_RIGHT_EDGE_RATIO,

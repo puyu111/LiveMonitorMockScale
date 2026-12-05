@@ -84,6 +84,7 @@ def _ink_width(text: str, font) -> int:
 
 def plan_body(
     text: str, region: body_text.BodyRegion, *, font_size: Optional[int] = None,
+    font_weight: Optional[str] = None,
 ) -> Optional[BodyPlan]:
     """把一句话断成「与原图同构」的行；不可行返回 ``None``。
 
@@ -105,7 +106,7 @@ def plan_body(
     if not region.ok or not region.lines:
         return None
     em = int(font_size or region.em)
-    font = draw_text.load_font(em)
+    font = draw_text.load_font(em, font_weight)
     first = region.lines[0]
     avail1 = first.width
     box_right = (region.text_box[2] if region.text_box else first.right)
@@ -226,6 +227,7 @@ def erase_body(
 def render_body(
     frame: np.ndarray, region: body_text.BodyRegion, plan: BodyPlan,
     color: Optional[tuple[int, int, int]] = None,
+    font_weight: Optional[str] = None,
 ) -> np.ndarray:
     """把已断好的行画上去（**必须先** :func:`erase_body`）。
 
@@ -244,7 +246,7 @@ def render_body(
     canvas = Image.fromarray(frame)
     drawer = ImageDraw.Draw(canvas)
     fill = tuple(int(v) for v in (color or region.color))
-    font = draw_text.load_font(plan.font_size)
+    font = draw_text.load_font(plan.font_size, font_weight)
     for i, (text, line) in enumerate(zip(plan.lines, region.lines)):
         _w, _h, off_x, off_y = draw_text.measure_ink(text, font)
         left = line.left
@@ -258,6 +260,7 @@ def replace_body(
     text: str,
     *,
     color: Optional[tuple[int, int, int]] = None,
+    font_weight: Optional[str] = None,
 ) -> tuple[Optional[np.ndarray], Optional[BodyPlan], list[int]]:
     """``erase → plan → render`` 一条龙。
 
@@ -265,8 +268,8 @@ def replace_body(
         ``(新图, 方案, 每行残余)``；句子放不下时 ``(None, None, 残余)`` ——
         此时**只擦了没写**，调用方应把这张登记成「未命中」，不要落盘。
     """
-    plan = plan_body(text, region)
+    plan = plan_body(text, region, font_weight=font_weight)
     if plan is None:
         return None, None, []
     erased, residual = erase_body(frame, region)
-    return render_body(erased, region, plan, color=color), plan, residual
+    return render_body(erased, region, plan, color=color, font_weight=font_weight), plan, residual

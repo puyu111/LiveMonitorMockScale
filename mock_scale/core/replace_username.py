@@ -32,6 +32,7 @@ import numpy as np
 from PIL import Image
 
 import config
+import platform_style
 import platforms
 import draw_text
 import inkmask
@@ -277,6 +278,7 @@ def process_image(
     profile: "Optional[platforms.PlatformProfile]" = None,
     text_color: Optional[tuple[int, int, int]] = None,
     geom: Optional[dict] = None,
+    font_weight: Optional[str] = None,
 ) -> Outcome:
     """处理一张图：定位 → 擦除 → 写字 → 存盘。
 
@@ -340,6 +342,8 @@ def process_image(
 
     t0 = time.perf_counter()
     out_dir = output_dir or config.DEFAULT_OUTPUT_DIR
+    if font_weight is None and profile is not None:
+        font_weight = platform_style.font_profile_for(profile.key).weight
     if save_output or save_compare or save_mask:
         out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -446,6 +450,7 @@ def process_image(
         fill_ascii_weight=fill_ascii_weight,
         font_size=font_size,
         fit_text=fit_text,
+        font_weight=font_weight,
     )
 
     # ---- ② 再搬尾巴：把**原图的**尾巴像素（冒号 + 正文）整块平移 ----
