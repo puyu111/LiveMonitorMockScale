@@ -2616,3 +2616,11 @@
   plan_name` 加 weight；`replace_username`/`replace_body`/`batch_body`/`expand`
   （fit_font_size_for/expected_width/calibrate_width_k/allocate）全链路按平台传字重。
 - 快手样例会显示 Medium（不是 Bold）；测试 72 passed。
+
+## 2026-12-05 · 部署 f2feb4d
+
+- 提交 f2feb4d 推送 origin/main；work1/work2/work3 快进；.168=work1、.169=work2。
+- work1/work2 原缺 NotoSansCJK-Medium.ttc，已补；work3 补 Medium/Bold/Regular。
+- review-service 重启，health 200。
+- 服务器冒烟：抖音 Bold 3/3+15/15+卡0；快手/视频号 Medium 4/4、3/3，正文 15→16±1，卡0。
+- 微博无交付树输出，待数据。

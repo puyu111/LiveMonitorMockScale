@@ -4332,3 +4332,26 @@ coverage 惩罚（会改变现有阈值语义，先不默认开）。交付树�
 🚀 下一步
 
 - 微博只有方案文档样张，没有直播数据；拿到 manifest/comments.jsonl 后可补第四组实跑。
+
+## 2026-12-05 · 部署 f2feb4d 到 work1/2/3 + 执行机 .168/.169
+
+✅ 完成
+
+- 提交 `f2feb4d` 已推 `origin/main`；work1(47.93.88.128)、work2(123.56.9.172)、
+  work3(47.94.102.251) 均快进到 `f2feb4d`。work1/work2 的 `batch_body.py` 本地改动
+  与提交冲突，按上游（本次提交）解决；其余本地改动 stash → pull → pop 保留。
+- .168 = work1 内网、.169 = work2 内网，两台执行机同一提交。
+- 字体：work1/work2 原本只有 Bold/Regular，已补 `NotoSansCJK-Medium.ttc`；
+  work3 原本没有 Noto CJK，已补 Medium/Bold/Regular。`draw_text.load_font(20, w)`
+  在 work1/work2 上分别解析到 Bold / Medium 文件。
+- review-service 已重启，`/api/health` 200；`.env` 无脚本路径覆盖。
+- 服务器真实数据冒烟（conda livemonitor）：
+  - 抖音 `悸动-137/2.jpg`：Bold，用户名↔冒号 3→3，冒号↔正文 15→15，ROI 右沿外 0。
+  - 快手 `明处-77/1.jpg`：Medium，4→4，15→16（±1 抗锯齿），0。
+  - 视频号 `爱打吨的松果-43/1.jpg`：Medium，3→3，15→16（±1 抗锯齿），0。
+- 微博：work1 只有 `10-20...微博风云新能源` 的配置/run.sh，没有交付树输出；暂无实跑样本。
+
+🚀 下一步
+
+- 微博补数据后跑同一条冒烟命令。
+- 补图全量重跑时抽查 `tail_shift` 与冒号↔正文距离；卡片区域做像素 diff。
