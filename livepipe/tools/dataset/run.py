@@ -24,9 +24,21 @@ def _rules(path) -> dict:
         raise SystemExit(f"split 规则有问题：{exc}")
 
 
+def _video_map(args) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    for raw in getattr(args, "video_map", []) or []:
+        if "=" not in raw:
+            raise SystemExit(f"--video-map 需要 FROM=TO：{raw}")
+        old, new = raw.split("=", 1)
+        if not old or not new:
+            raise SystemExit(f"--video-map 需要 FROM=TO：{raw}")
+        pairs.append((old, new))
+    return pairs
+
+
 def do_review(args) -> int:
     rules = _rules(args.split_file)
-    sides = scan_runs(args.runs, exclude=args.exclude)
+    sides = scan_runs(args.runs, exclude=args.exclude, video_map=_video_map(args))
     if not sides:
         raise SystemExit("一段素材都没扫到 —— 检查 --runs / --exclude")
     units = units_of(frame_groups(sides), rules)

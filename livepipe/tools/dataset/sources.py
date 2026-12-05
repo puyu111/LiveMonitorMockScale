@@ -120,7 +120,16 @@ def _excluded(side_key: str, path: Path, patterns) -> str | None:
     return None
 
 
-def scan_runs(run_dirs, *, exclude=(), log=_log) -> list[Side]:
+def _remap_video(video: str, pairs) -> str:
+    """按最长前缀把 summary 里的旧视频路径换成本机/OSS 上的新路径。"""
+    best: tuple[str, str] | None = None
+    for old, new in pairs or ():
+        if video.startswith(old) and (best is None or len(old) > len(best[0])):
+            best = (old, new)
+    return best[1] + video[len(best[0]):] if best else video
+
+
+def scan_runs(run_dirs, *, exclude=(), video_map=(), log=_log) -> list[Side]:
     """扫 ``<run>/seg*/`` → ``Side`` 列表（含 fps / 尺寸 / 全部行）。"""
     sides: list[Side] = []
     meta: dict[str, tuple[float, tuple[int, int]]] = {}
@@ -140,7 +149,7 @@ def scan_runs(run_dirs, *, exclude=(), log=_log) -> list[Side]:
                 log(f"[scan][warn] 缺 {summ}（不知道 fps/视频）—— 跳过这一段")
                 continue
             doc = json.loads(summ.read_text(encoding="utf-8"))
-            video = doc.get("video")
+            video = _remap_video(str(doc.get("video") or "").strip(), video_map)
             if not video:
                 log(f"[scan][warn] {summ} 里没有 video —— 跳过这一段")
                 continue

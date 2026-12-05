@@ -23,6 +23,10 @@ def make_parser() -> argparse.ArgumentParser:
     r.add_argument("--split-file", "--split", dest="split_file",
                    help="split 规则 JSON（默认内置：微博→test、17：13-17：33→val、其余 train）")
     r.add_argument("--scale", type=float, default=1.6, help="复核横条的放大倍数（默认 1.6）")
+    r.add_argument(
+        "--video-map", action="append", default=[], metavar="FROM=TO",
+        help="视频路径前缀重映射（可重复）；录屏搬到 OSS 后 summary.json 里的旧路径用它改写",
+    )
     r.add_argument("--pad", type=int, default=10, help="横条在 ROI 外留的像素边（默认 10）")
     r.add_argument("--quality", type=int, default=90, help="复核图 JPEG 质量（默认 90）")
     r.add_argument(
