@@ -63,6 +63,10 @@ data/rows-mock/
 data/delivery/
 
 # 字体/颜色方案与补图结果含真实昵称截图（示例证据）⇒ 本地文档，不进 git
+# 审图返修方案含真实昵称/头像截图 ⇒ 本地评审，不进 git
+review_service/docs/审图返修方案.html
+review_service/docs/审图返修原型.html
+review_service/docs/assets/audit/
 mock_scale/docs/补图字体与颜色方案.html
 mock_scale/docs/补图字体与颜色-结果.html
 mock_scale/docs/补图字体与颜色-真图对比.html

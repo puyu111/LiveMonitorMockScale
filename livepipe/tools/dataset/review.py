@@ -62,6 +62,7 @@ def _label_width(text: str, size: int) -> int:
 
 def index_row(unit) -> dict:
     """一个复核单元 → ``index.jsonl`` 的一行（build 的唯一输入）。"""
+    emojis_all = [e for r in unit.recs for e in (r.row.get("emojis") or [])]
     return {
         "name": unit.name,
         "video": unit.video,
@@ -74,6 +75,11 @@ def index_row(unit) -> dict:
         "start": float(unit.recs[0].side.start),
         "split": unit.split,
         "roi": list(unit.roi),
+        # Body emojis the parser found but could not box.  The per-record list
+        # below keeps only boxed emojis (the label contract), so keep the count
+        # here for review: any missing box is an annotation defect.
+        "emoji_total": len(emojis_all),
+        "emoji_missing": sum(1 for e in emojis_all if not e.get("box")),
         "records": [{
             "run": r.side.run, "seg": r.side.seg, "i": r.index, "t": round(float(r.t), 6),
             "username": r.row.get("username"), "content": r.row.get("content") or "",
@@ -244,6 +250,10 @@ def render(units, review_dir, *, scale: float = 1.6, quality: int = 90, pad: int
     action = "重画" if redraw else "画"
     log(f"[review] 单元 {len(units)} 个：跳过 {len(units) - len(todo)}、"
         f"这次要{action} {len(todo)}（删除 {len(st['rejected'])}）")
+    total_todo = len(todo)
+    if total_todo:
+        log(f"[draw] 0/{total_todo}")
+    step = max(1, total_todo // 100)
 
     # 按视频分组，每个视频顺序解码一次
     by_video: dict[str, list] = {}
@@ -262,25 +272,39 @@ def render(units, review_dir, *, scale: float = 1.6, quality: int = 90, pad: int
         pending: dict[int, list] = {}
         for u in todo_here:
             pending.setdefault(u.frame, []).append(u)
-        for idx, frame in iter_frames(video, side.fps, side.start, side.mode,
-                                      pending.keys(), log=log):
-            if frame is None:
+        try:
+            for idx, frame in iter_frames(video, side.fps, side.start, side.mode,
+                                          pending.keys(), log=log):
+                if frame is None:
+                    for u in pending.get(idx, []):
+                        failed.append(u.name)
+                        log(f"    [warn] 取不到帧 idx={idx} —— {u.name} 跳过")
+                    continue
+                rgb = to_rgb(frame)
                 for u in pending.get(idx, []):
-                    failed.append(u.name)
-                    log(f"    [warn] 取不到帧 idx={idx} —— {u.name} 跳过")
-                continue
-            rgb = to_rgb(frame)
-            for u in pending.get(idx, []):
-                row = u.recs[0].row
-                img = _strip(rgb, u, row, pad=pad, scale=scale)
-                img.save(review_dir / u.name, quality=quality)
-                written += 1
-            if written and written % 500 == 0:
-                log(f"    … {written} 张（已解到帧 {idx}）")
+                    row = u.recs[0].row
+                    img = _strip(rgb, u, row, pad=pad, scale=scale)
+                    img.save(review_dir / u.name, quality=quality)
+                    written += 1
+                if written and (written % step == 0 or written == total_todo):
+                    log(f"[draw] {written}/{total_todo}（已解到帧 {idx}）")
+        except (SystemExit, Exception) as exc:  # noqa: BLE001 - one bad video must not kill the job
+            # 2026-12-06: 一个 OSS 视频 OpenCV 打开超时（Stream timeout 70s）
+            # 让整个 224k 张的 review 任务白跑 17h；跳过这个视频，已画的图
+            # 下次重跑会按磁盘现状跳过，未画的留待补。
+            missing = [u.name for u in todo_here if not (review_dir / u.name).is_file()]
+            failed.extend(missing)
+            log(f"[warn] 视频取帧失败，跳过 {video}: {exc}"
+                f"（{len(missing)} 张未画；下次 review 会重试）")
 
-    write_jsonl(review_dir / INDEX, [index_row(u) for u in units])
+    # 清单只登记「盘上真有图」的单元：reconcile 把「index 有、盘上没有」当作用户删图。
+    # 若把这次没取到帧的单元也写进 index，下次重跑会先把它们误记进 rejected.jsonl
+    # （goofs 上还会因不支持 O_APPEND 直接崩），且这些评论从此不再补画。
+    on_disk = {p.name for p in review_dir.glob("*.jpg")}
+    kept_rows = [index_row(u) for u in units if u.name in on_disk]
+    write_jsonl(review_dir / INDEX, kept_rows)
     log(f"[review] 写出 {written} 张复核图 → {review_dir}"
-        f"（清单 {INDEX} 共 {len(units)} 行）")
+        f"（清单 {INDEX} 共 {len(kept_rows)} 行）")
     if failed:
         log(f"[warn] {len(failed)} 张没取到帧，下次 review 会再试")
     return {"units": len(units), "written": written, "failed": len(failed),
