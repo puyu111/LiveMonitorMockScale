@@ -2127,5 +2127,794 @@
    "supplement",
    "bug"
   ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "审图台 live-audit.cantotimes.com 列表正常但图片全部裂图；/api/thumb/* 全部 404（16:14–16:16 集中出现）。",
+  "root_cause": "work1 上 goofys OSS 挂载进程于 16:06:32 被内核 OOM killer 杀死（3.5G 内存、无 swap，goofys anon-rss 约 2.9G），FUSE 挂载点残留为死挂载（ENOTCONN）。/api/thumb 与 /api/file 里的 Path.is_file() 把 ENOTCONN 吞成 False，于是返回 404「图片不存在」；数据库索引和 /api/items 不读文件，所以列表仍 200。",
+  "fix": "16:18:38 重新挂载 goofys（/root/goofys -f -o allow_other --endpoint http://oss-cn-beijing.aliyuncs.com --subdomain static-cantotimes-com /root/oss-bucket），16:19:43 重启 review-service 并重建索引，16:20 起缩略图恢复 200。长期：goofys-oss.service 处于 masked、无自动重启，机器无 swap；建议加 swap + 带 Restart=always/MemoryMax 的 systemd unit，或在挂载不可读时让图片接口返回 503 并在 /api/health 暴露挂载状态。 已落地修复（2026-12-05）：新增 4G /swapfile（fstab、vm.swappiness=10）；把原空文件且 masked 的 goofys-oss.service 换成正式 unit（Restart=always/RestartSec=5/StartLimitIntervalSec=0、ExecStartPre 懒卸载、MemoryHigh=2G/MemoryMax=3G/OOMScoreAdjust=200）并 enabled；手动 goofys 已切到 systemd。kill -9 实测 6 秒自动重挂，NRestarts=1，stat 218509B 一致，thumb 生成正常，health 200。",
+  "tags": [
+   "oss",
+   "goofys",
+   "oom",
+   "live-audit",
+   "review-service",
+   "404",
+   "image",
+   "mount",
+   "systemd",
+   "swap",
+   "fixed"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "live-audit.cantotimes.com/#/dataset/generate 点「生成审图数据（入队）」后跑的数据没有反馈；线上任务 gen-8325fa29cffc 实为 blocked/video_missing。",
+  "root_cause": "三层叠加：①旧 _map_video 只试原路径、直播看管/ 同构和路径尾部 ≤5 级，而 OSS 录屏是 <场次>/<平台>/<直播场>/<文件>，跨天场次是 <父场次>/<日期>/...（09.30/10.01），_live/_rot0 裁后文件名与原始录屏不同；139 run/610 段里 99 个视频找不到。②local 执行器写死 python3，而 work1 系统 python 与 .venv-review 都没有 cv2，只有 /root/miniconda3/envs/livemonitor 有，即使映射成功也会 ModuleNotFoundError。③_resolve_runs/_video_maps 在 HTTP 请求里同步跑，_run_dir_for 还对 all_users_* 每个账号逐个 stat comments.jsonl，OSS/goofs 上要 100+ 秒；POST 返回前页面没有任何反馈，失败也没有日志入口。",
+  "fix": "①按 run 的 (场次,平台) 建录屏文件索引：支持嵌套日期场次、09.30↔9.30、_live/_rot0 按文件名区间回找原录屏；_upright/_rot180 不替代。实测缺录屏 99→5。②新增 REVIEW_DATASET_REVIEW_PYTHON，work1 .env 指向 /root/miniconda3/envs/livemonitor/bin/python。③local 执行器改为先入队返回、后台 _prepare_job 解析再 _execute_job；新增 GET /api/training/jobs/{id}/log，前端每 3 秒刷新状态/耗时/日志，进页自动显示最近任务。④用户口径：任一录屏缺失整批 blocked（不自动跳过），页面展开缺失段落。⑤_run_dir_for 只探 seg*/comments.jsonl，避免扫 all_users 账号目录。已部署 work1 并重启，备份 /root/supp/backup/20261205-genfeedback/。",
+  "tags": [
+   "review-service",
+   "training",
+   "dataset-generate",
+   "video-map",
+   "oss",
+   "goofs",
+   "cv2",
+   "feedback",
+   "local-executor",
+   "fixed"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "审图不通过图仍进入交付包：5 个已完成补图计划去重后 669 张 reject 真图在真图池；09-30 抖音计划 615/7283（8.4%）。",
+  "root_cause": "delivery._plan_sources / _workspace_sources 的真图查询只过滤 items.active=1 和 supplement_results.status<>'deleted'，没有 join reviews 排除 status='reject'；本地校验/人工 reject 不改 active，文件仍在交付树里。",
+  "fix": "两处真图查询 LEFT JOIN reviews 并加 (rv.status IS NULL OR rv.status<>'reject')；新增 test_delivery 排除用例；返修页执行成功后删除 review，让图回 pending；导出闸门在返修页显示 reject 数。",
+  "tags": [
+   "delivery",
+   "review",
+   "reject",
+   "export",
+   "rework"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "重新执行生成审图数据任务，启动即失败 exit 2；日志只有 usage: dataset ... 和 dataset: error: unrecognized arguments: --video-map …",
+  "root_cause": "review_service 新代码按录屏映射生成 229 条 --video-map 参数，但 work1 上 /root/LiveMonitorMockScale 的 livepipe 仍是提交 2840dad，dataset CLI 的 --video-map 支持只在本地工作区（parser.py/run.py/sources.py 未提交），服务器 argparse 不认识该参数，直接 exit 2。服务日志里 [prepare] runs=139 segments=564 mapped=229 missing=0 证明映射本身正确。",
+  "fix": "把 livepipe/tools/dataset/{parser.py,run.py,sources.py} 同步到 work1（备份 /root/supp/backup/20261205-videomap/），重启 review-service；`python -m livepipe.dataset review --help` 已显示 --video-map，自检 41 项通过；用失败任务的完整命令加 --help 验证 exit 0。教训：review_service 依赖 livepipe 新 CLI 参数时，部署清单必须同时同步 livepipe 代码。",
+  "tags": [
+   "review-service",
+   "livepipe",
+   "dataset",
+   "video-map",
+   "version-skew",
+   "work1",
+   "deploy",
+   "exit-2",
+   "fixed"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "用户报 2026-10-24 抖音「不通过中有通过的，怎么这么多」，并点名 11蔡蔡（关站必回），拒私聊-7 是手动点的；线上该场次 local 自动审图有 48 条 box_multi 不通过。",
+  "root_cause": "本地校验的 box_multi 只依据 comments.jsonl 的 sockets/lines 与 ROI/text_box 高度比；抖音一条评论正文是表情时会换行成第二行纯表情（无昵称、无冒号），ROI 包含这一行时被误判成框了多条评论。实际 48 条里 46 条是这种单条表情续行；仅飞-4/1.jpg 的 ROI 内有第二条评论（？：…）。",
+  "fix": "review_service/jev.py：新增 _raw_rows_for(manifest)（按 (seg, round(t,3)) 读 */rows.jsonl）与 _roi_comment_count()（数 colon_box 中心落在 ROI 内的原始行）；box_multi 的 tall 分支改为只有 ≥2 条带冒号的评论才 reject，emoji 续行（colon_box=None）不计。tests/test_jev.py 增加 rows.jsonl fixture：真多条 reject、换行单条 pass。部署 work1 后重跑 10-24 抖音：local reject 52→5，pass 827→873，27 条 admin pass 保留，1 条 faded 灰区待人工。",
+  "tags": [
+   "review-service",
+   "local-verify",
+   "box_multi",
+   "false-positive",
+   "rows.jsonl",
+   "work1",
+   "2026-10-24"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "live-audit.cantotimes.com/#/rework?session=2026-10-24奇瑞全球创新大会&platform=抖音 显示「返修队列 Not Found」；该场次实际有 5 条不通过（4 人工 box_multi + 1 自动 local_verify_box_multi）。",
+  "root_cause": "work1 静态页已更新，但 review-service 进程仍是旧代码，没有 review_service/rework.py，/api/rework/candidates 等路由 404；同时 live DB 没有 rework_* 表。重启时 db.ensure_schema 调 rejects.sync_manifest 写 OSS manifest，goofys 1.9G 接近 MemoryHigh=2G 导致启动卡住。",
+  "fix": "部署 rework.py + delivery/config/db/main/static 到 work1 并重启；重启 goofys-oss 解除 manifest 写阻塞；启动后自动建 rework 三表；补 local_verify_box_multi 的 reason/priority 映射；验证 API 401（路由存在）、候选 5 张。",
+  "tags": [
+   "deploy",
+   "work1",
+   "rework",
+   "404",
+   "goofys",
+   "sync_manifest"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "用户报 2026-10-24 抖音「不通过中有通过的，通过中有未通过的」：人工把 4 条红字评论从 text_faded 改为通过，同时把 NaNami-32/8、NaNami-32/9、最幸福的人-3/3、筑___◆12-4/1 从通过/待审改为 box_multi 不通过。",
+  "root_cause": "两个方向各一个根因：(1) text_faded 只按亮度对比 p95-p10，抖音红/粉正文本身亮度低但颜色完整，4 条被误判硬淡出；(2) box_multi 只数 rows.jsonl 的 colon_box，OCR 常把第二条评论的昵称读进 badge_text、text 留空，导致 ROI 内第二条评论漏计，13 条真多条被本地判通过。",
+  "fix": "review_service/jev.py：_roi_comment_count 改数「评论起点」= colon_box 或 badge_box/badge_text，仍要求 ROI 内 ≥2；新增 _text_redness（正文区最亮 15% 像素的 R-max(G,B) 中位数），对比度低于阈值但 redness ≥ REVIEW_LOCAL_VERIFY_FADED_REDNESS(默认 60) 时视为彩色正文、不判淡出。config.py 新设置；tests 增加红字 pass、badge-only 第二条 reject 两项。work1 部署备份 *.bak.20261205-fadered；重跑后 local pass 871→858、local reject 1→14，admin 30 pass/4 reject 保留，红字 52-55 保持人工通过。",
+  "tags": [
+   "review-service",
+   "local-verify",
+   "box_multi",
+   "text_faded",
+   "badge_text",
+   "red-text",
+   "work1",
+   "2026-10-24"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "生成审图数据任务跑了约 10 分钟后失败，error=exit -15（SIGTERM）。",
+  "root_cause": "job gen-339a83f566e9 18:08:34 开始，18:18:07 结束；review-service 在 18:18:06 被 systemctl restart（journal 有 Stopping/Started）。本地执行器把 livepipe.dataset 作为服务 cgroup 内的子进程跑，systemd 停止服务时向 cgroup 内所有进程发 SIGTERM，子进程返回 -15；不是 OOM（-9），也不是代码报错。当时任务仍在 [scan] 阶段，没写出复核图。",
+  "fix": "本地执行器改用 systemd-run 起独立 transient unit（review-gen-<job_id>，StandardOutput=append 到任务日志），服务重启不再杀任务；启动时 fail_stale_jobs 会查 unit 状态：还活着就继续监视，已结束就按 Result/ExecMainStatus 收尾（成功→done，失败→exit N），并重启监视线程。已用 sleep 20 的假任务验证：重启 review-service 后 unit 继续跑，启动后自动标记 done。另新增进度日志 [prepare]/[scan]/[draw] x/y，前端进度条每 3 秒刷新。",
+  "tags": [
+   "review-service",
+   "training",
+   "systemd-run",
+   "exit-15",
+   "sigterm",
+   "restart",
+   "progress",
+   "fixed"
+  ]
+ },
+ {
+  "date": "2026-12-05",
+  "error_message": "返修 rebox 9 张全部转人工：没有找到同账号同内容的干净帧；部署首行回退后 review-service 启动失败 ModuleNotFoundError: No module named 'numpy'。",
+  "root_cause": "① 这些 box_multi 是目标评论在第1行+后续评论2/3行，账号没有同评论干净帧，donor-only 执行器无解。② 本机测试用系统 python 有 numpy，work1 .venv-review 没装 numpy，fallback 第一版直接 import numpy 导致服务起不来。",
+  "fix": "新增 PIL-only _rebox_first_line：擦旧绿框、按行高找首行墨迹、重画单行框；无干净帧/无第二昵称时回退，检测失败保持 manual。部署版本去掉 numpy 依赖；health 200。旧计划需新建计划重跑。",
+  "tags": [
+   "rework",
+   "rebox",
+   "manual",
+   "numpy",
+   "PIL",
+   "work1"
+  ]
+ },
+ {
+  "date": "2026-12-06",
+  "error_message": "补图 expand 任务 exit=2：expand_produce.py: error: argument --only: expected one argument（job-bc7635b69bc0 / job-1edabfe1dcd5）",
+  "root_cause": "账号目录名可能以 '-' 开头（-风--12、-YCY-L-5）；命令构造用 '--only <value>'，argparse 把以 '-' 开头的 value 当成新选项。",
+  "fix": "supplement.build_commands 改为 '--only=<value>'（shlex.quote 整体），新增 test_expand_only_value_survives_leading_dash；用 request_run(force=True) 重排两个失败计划。",
+  "tags": [
+   "supplement",
+   "expand",
+   "argparse",
+   "only",
+   "work1",
+   "command"
+  ]
+ },
+ {
+  "date": "2026-12-06",
+  "error_message": "审图台管理员登录返回 500 Internal Server Error；日志 sqlite3.OperationalError: database is locked（api_admin_login 的 UPDATE admins）。",
+  "root_cause": "indexer.scan_all 末尾 rejects.reconcile_moved_items 在同一个写事务里做 UPDATE → Path.is_file()/stat → 下一个 UPDATE；某个 moved_path 在 goofys 上 stat 卡住（线程 wchan=request_wait_answer），SQLite 写锁被持有 1h+，登录/审计写等待 busy_timeout=5s 后失败。",
+  "fix": "reconcile_moved_items 先 conn.commit() 结束 SELECT 读事务，再一次性算完所有 stat/mtime，最后统一 UPDATE；db.connect busy_timeout 5000→30000ms；新增 test_reconcile_does_not_hold_write_lock_while_statting；部署 work1 重启，登录 0.05s 返回 401，全量 290 passed。；db.connect busy_timeout 30s→60s。 batch_c71 的历史交付回退 INSERT..SELECT 也改为每 500 行提交（3719 行一次会把锁占到 60s+），导出 create 失败时 rollback 并重试 3 次。",
+  "tags": [
+   "review-service",
+   "sqlite",
+   "database-locked",
+   "goofys",
+   "fuse",
+   "indexer",
+   "rejects",
+   "admin-login",
+   "work1",
+   "fixed"
+  ]
+ },
+ {
+  "date": "2026-12-06",
+  "error_message": "训练数据_20261205_v1 跑 1077 分钟后 exit 1；日志最后：Stream timeout triggered after 70883 ms / 无法打开视频：.../11.09/快手/2/15： 03-16： 01.mp4。",
+  "root_cause": "livepipe.tools.dataset.review.render 逐视频 iter_frames；FrameReader.__init__ 对 OSS 大录屏 OpenCV 打开超时抛 SystemExit，render 未捕获，整个 224k 张任务 abort。",
+  "fix": "render 对每个视频 try/except (SystemExit, Exception)，记录 [warn] 并跳过该视频，未画图留待下次；render 默认已按磁盘现有 *.jpg 跳过，重跑即断点续跑。已部署 work1。",
+  "tags": [
+   "dataset",
+   "training",
+   "livepipe",
+   "goofys",
+   "stream-timeout",
+   "resume",
+   "systemexit",
+   "work1",
+   "fixed"
+  ]
+ },
+ {
+  "date": "2026-12-06",
+  "error_message": "补位假图 1Cecilia香山-24 没有等级标，写成 1Cecilia香山；真实图是 ✦1 Cecilia香山。",
+  "root_cause": "账号目录 1Cecilia香山-3 的前缀 1 是等级药丸（OCR 把药丸数字并进 users.jsonl username，level 为空）；mock_body 直接把 account_key 当显示名，batch_produce 默认 erase_badge=true 擦掉药丸，所以名字带 1、药丸消失。同场 Cecilia香山-10 走 expand，badge_pasted=true，证明 expand 链路正常。",
+  "fix": "出修补方案 HTML：P0 从目标真实图取 ✦1 药丸移植到 24 张补位图并写回 Cecilia香山；P1 同档底图 + --no-erase-badge；P2 平台化药丸重绘。长期补位名单拆 display_name + badge_level，生成后加 badge_present/等级一致闸。",
+  "tags": [
+   "supplement",
+   "mock_body",
+   "badge",
+   "level",
+   "1Cecilia",
+   "视频号",
+   "batch_produce",
+   "repair-plan"
+  ]
+ },
+ {
+  "date": "2026-12-06",
+  "error_message": "抖音 @春安吖+_ 补位假图用户名整簇丢失：不是匿名场，真实是 ◆10 + 粉丝团 + 春安吖 +_♡_✿。",
+  "root_cause": "account_key 是 sanitize 后的落盘身份键（@春安吖+_），不是显示名；抖音匿名直播的遮罩名/等级没有单独存，mock_body 直接拿 account_key 当 name，既丢徽章也丢遮罩。",
+  "fix": "非匿名场用户名整簇搬：◆N/粉丝团/可见名/遮罩后缀全部沿用目标；account_key 不是显示名。真匿名场才 masked-mock。方案 HTML 已改。",
+  "tags": [
+   "supplement",
+   "douyin",
+   "anonymous",
+   "masked",
+   "badge",
+   "mock_body",
+   "repair-plan"
+  ]
+ },
+ {
+  "date": "2026-12-06",
+  "error_message": "抖音匿名补位图 有*** 字太小、颜色不对：生成 font_size=21、text_color=[143,208,223]；目标字更大且白色。",
+  "root_cause": "遮罩名用完整 有*** 做 fit_text 量字高，* 的墨迹矮把字号压到 21；名字色取底图（青色）而不是目标 self_color。",
+  "fix": "不重新渲染遮罩名：真实账号补位把目标真实图的 ◆11 + 有*** 整块像素搬过来，字号/颜色/遮罩随目标；新建匿名 mock 才生成遮罩名，但字号/颜色/药丸取目标样式。方案 HTML 已改为「整簇搬」。",
+  "tags": [
+   "supplement",
+   "douyin",
+   "masked",
+   "font-size",
+   "text-color",
+   "self_color",
+   "mock_body",
+   "fixed-plan"
+  ]
+ },
+ {
+  "date": "2026-12-06",
+  "error_message": "补位假图用户名/等级标/遮罩丢失（1Cecilia、@春安吖、有***、快手双药丸、微博榜九）。",
+  "root_cause": "真实账号走 mock_body/batch_produce 重写用户名，erase_badge=true，且用 account_key/底图颜色/字号；不是目标自己的用户名簇。",
+  "fix": "生产代码改为 body-only：supplement.build_commands 对真实账号调用 body_only_batch.py，目标原图只换正文；新增 repair_supplement_body_only.py 回修历史结果（<plan>__bodyonly，旧文件保留）。已部署 work1，sup-52 607 张全部回修，全量测试 290 passed。",
+  "tags": [
+   "supplement",
+   "body_only",
+   "cluster",
+   "badge",
+   "douyin",
+   "kuaishou",
+   "weibo",
+   "video",
+   "deployed",
+   "fixed"
+  ]
+ },
+ {
+  "date": "2026-12-07",
+  "error_message": "补图计划目标用户数大于交付用户数时，POST /api/supplement/plan 返回 500；日志 ModuleNotFoundError: No module named 'numpy'（supplement._generate_mock_names → make_spec → batch_produce）。",
+  "root_cause": "generate_plan 为不足的户数生成合成用户名时 import make_spec；make_spec 顶层 import batch_produce/draw_text，两者依赖 numpy+PIL，而 work1 .venv-review（Python 3.14）没有 numpy。目标用户数 ≤ 交付户数时不会走这段，所以此前没暴露。",
+  "fix": "make_spec 改为局部 import：probe_corpus() 里 import batch_produce，CorpusFit.feasible()/_font() 里 import draw_text；generate_names 不再经过 numpy/PIL。同步 work1（备份 /root/supp/backup/20261207-makespec-lazy/）并重启 review-service，health 200；用生产 DB 副本在 .venv-review 冒烟：快手 target=30 → 30 users / 11 mock / 474 fake 成功；本地 review_service/tests 297 passed。",
+  "tags": [
+   "supplement",
+   "plan",
+   "make_spec",
+   "numpy",
+   "lazy-import",
+   "review-service",
+   "deployed",
+   "fixed"
+  ]
+ },
+ {
+  "date": "2026-12-07",
+  "error_message": "补图 job 在 body_only 段 exit=1：batch_body 正常结束但 0 张产出（NO_INK / 无候选句子 / EMOJI_ONLY），整个 job 中止。",
+  "root_cause": "scripts/body_only_batch.py 把『produced 为空』直接 return 1；后面的『回退目标原图补满 --count』只处理 len(produced) < count 的部分产出，0 产出永远走不到 fallback。work2 上 路长红-3 / 一一黑皇一一-3 / World-3 三户必然 0 产出。",
+  "fix": "batch_body exit 0 且 0 产出时继续走 fallback：按 --count 复制目标自己的真图补满（用户名整簇仍正确），返回 0；已同步 work1/work2。重跑 sup-4423b0939161 → 503/503，sup-dc6271e907a9 → 624/624。",
+  "tags": [
+   "supplement",
+   "body_only",
+   "batch_body",
+   "exit1",
+   "fallback",
+   "work2",
+   "deployed",
+   "fixed"
+  ]
+ },
+ {
+  "date": "2026-12-07",
+  "error_message": "自动补缺 job-69d202c731b4 失败：没有扫描到任何产出图片：扩图可能为 0 张（账号无可用底图/徽章源）。",
+  "root_cause": "plan sup-10447162b049 首轮 450/474；剩 24 槽位属于 3 个生成账号（大糖/小鹿/大兔），batch_produce 报『素材用尽：还剩 24 个槽位产不出来』并以 exit 3 退出。agent 扫到 produced=[] 就回调 failed，把『补缺轮无增长』误判成任务失败。",
+  "fix": "agent/worker 空产出也先回调 done：首轮 0 结果由服务端 no_results 拒绝后再报 failed，补缺轮 0 产出则正常收口；_maybe_enqueue_auto_refill 在新 run 重置 refill_* 计数，且当本轮无增长且只剩 mock 命令时立即停止。已部署 work1/work2。",
+  "tags": [
+   "supplement",
+   "auto_refill",
+   "mock_users",
+   "batch_produce",
+   "empty_produced",
+   "exit3",
+   "work1",
+   "work2",
+   "deployed",
+   "fixed"
+  ]
+ },
+ {
+  "date": "2026-12-07",
+  "error_message": "force 重跑 sup-10447162b049 时 body_only 停在 15/18（喽喽70-8，count 28）约 12 分钟，进程 D 状态 request_wait_answer，worker 最终记 exit=143。",
+  "root_cause": "goofys-oss RSS ≈2.0G 后 FUSE 读卡住（历史同一问题），body_only_batch 从 /root/oss-bucket 读目标原图时进入不可中断等待；worker 无命令级超时，job 一直 running。",
+  "fix": "终止卡住的子进程后 worker 记 failed；plan 人工收口 done 450/474。根治需重启 goofys-oss 释放内存；后续可考虑给 worker/agent 加命令级超时并在超时后推进下一段。",
+  "tags": [
+   "goofys",
+   "oss",
+   "fuse",
+   "request_wait_answer",
+   "body_only",
+   "worker",
+   "work1",
+   "infra"
+  ]
+ },
+ {
+  "date": "2026-12-07",
+  "error_message": "goofys 挂载运行数日后 FUSE 读卡死（body_only 命令停在 request_wait_answer D 状态）；work2/work3 的 goofys 还是没有 systemd 的手工 daemon，三台都没有挂载健康检查。",
+  "root_cause": "goofys RSS 缓慢上涨到 1.5-2.9G；work1 MemoryHigh=2G 且 4G swap 已满，进程贴近上限后 FUSE 请求挂起；work2/work3 无 unit/无 swap，进程异常后不会自动重启。",
+  "fix": "scripts/setup_goofys_protection.sh 统一三台：goofys-oss.service（Restart=always、TimeoutStopSec=20、MemoryHigh=3G/MemoryMax=4G、OOMScoreAdjust=200）；goofys-health.timer 每 2 分钟探测 /root/oss-bucket/web/1，超时两次或 RSS>=1.8G 时懒卸载+重启（探针后台运行，避免被 FUSE D 状态挂住）；work2/work3 各加 4G swap，work1 追加 /swapfile2 4G。work1 已 remount，曾卡住的喽喽70-8 恢复正常，work3 实测 stop/RSS 重启均通过。",
+  "tags": [
+   "goofys",
+   "oss",
+   "fuse",
+   "systemd",
+   "healthcheck",
+   "swap",
+   "work1",
+   "work2",
+   "work3",
+   "deployed",
+   "fixed"
+  ]
+ },
+ {
+  "date": "2026-12-07",
+  "error_message": "补图 body_only 命令对以 - 开头的账号目录 exit=2：body_only_batch.py: error: argument --account-dir: expected one argument（job-05f3c67e55b5，2026-9-22 QQ3 微博）。",
+  "root_cause": "supplement.build_commands/build_refill_commands 用 `--account-dir <value>` 传目录名；argparse 把 `-风--12` 这类以 - 开头的值当成新选项。与 2026-12-06 的 `--only` 是同一类。",
+  "fix": "两处改为 `--account-dir=<value>`（等同 --only= 修法），更新 test_build_commands_plans_exact_targets / test_body_only_account_dir_survives_leading_dash；本地 review_service/tests 297 passed。代码已改，待同步 work1 并重启 review-service。",
+  "tags": [
+   "supplement",
+   "body_only",
+   "argparse",
+   "account-dir",
+   "leading-dash",
+   "fixed-local",
+   "deploy-pending"
+  ]
+ },
+ {
+  "date": "2026-12-07",
+  "error_message": "补图 worker 反复崩溃（systemd restart counter 31），17 个 callback 任务停在 running 不动；agent 进度上报与 /api/supplement/jobs/claim 大量超时。",
+  "root_cause": "jev.local_verify_delivery 把一场直播 500-1000 条 review + audit 写放进同一个 SQLite 事务，整场跑完才 commit（单场 200s+），长时间占住写锁；supplement_worker 的 _claim/_tail_update 没有锁重试，sqlite3.OperationalError: database is locked 直接让进程退出，已 claim 的 job 就留成 running。",
+  "fix": "local_verify_delivery 每 25 条写提交一次（pending_writes>=25）；worker _tail_update 捕获 OperationalError 只跳过本次进度，_claim 捕获后 rollback+退避重试，_finish 失败退避重试 10×5s；用 supplement.job_callback 把 17 个僵尸任务标 failed 重新排队；work2 agent 已上传但回调 500 的 job-a482ac2fae90 直接扫 supplement-runs/<plan> 物料化（613 图/919 结果），省掉 40 分钟重跑。",
+  "tags": [
+   "supplement",
+   "sqlite",
+   "database-locked",
+   "worker",
+   "callback",
+   "chunked-commit",
+   "salvage",
+   "fixed-deployed"
+  ]
+ },
+ {
+  "date": "2026-12-07",
+  "error_message": "补图批导出必然崩溃：batch_c71.py 设置 delivery.settings.delivery_keep_exports 抛 FrozenInstanceError；修掉后单场导出又在 87% 报 OperationalError: database is locked。",
+  "root_cause": "config.Settings 是 frozen dataclass，不能原地赋值；delivery 只持有模块全局 settings 的引用。导出线程每 100 张更新一次进度（_update 立即 commit），当时本地校验每 25 条才 commit，慢 chunk 持写锁超过 30s busy_timeout，进度更新失败被 run_export 当成整场失败。",
+  "fix": "batch_c71.py 用 dataclasses.replace 重绑 delivery.settings；jev 本地校验改为每 5 条 commit；db.connect busy_timeout=60000；复用已有导出 zip 前检查文件仍在磁盘。实测 sup-b2563d2b07a7 导出 384 张 / 50MB 成功，已下载到 交付/。",
+  "tags": [
+   "supplement",
+   "delivery-export",
+   "frozen-dataclass",
+   "database-locked",
+   "batch-c71",
+   "fixed-deployed"
+  ]
+ },
+ {
+  "date": "2026-12-07",
+  "error_message": "work2 agent 完成 180 户 / 4869 张的大 plan 后回调失败：tar failed exit=2: gzip: stdout: No space left on device（job-72ceaa61a607，sup-f011447939ee）。",
+  "root_cause": "supplement_agent._upload_home 用 tempfile.NamedTemporaryFile 默认写 /tmp；work2 的 /tmp 是 1.8G tmpfs，而整棵产出树打包成 tar.gz 有数 GB，写满 tmpfs。任务本身在 supplement-runs 里已经跑完，只是打包上传失败。",
+  "fix": "agent 的临时 tar 改为写在 RESULTS_ROOT（磁盘）下，不再用 /tmp；删除 work2 上 f011 的 stale 树释放 3.2G；重启 agent 后重新排队 de7460/f011。以后大 plan 上传需要树 + tar 双份磁盘空间，导出/清理节奏要留足。",
+  "tags": [
+   "supplement",
+   "agent",
+   "upload",
+   "tmpfs",
+   "no-space",
+   "large-plan",
+   "fixed-deployed"
+  ]
+ },
+ {
+  "date": "2026-12-07",
+  "error_message": "work2 agent 回调 done 被服务 400 拒绝：账号 小燕子 的产出 8 张超过计划补图 0 张（job-ad3e0b1144a3 / sup-51a928b0467d）。",
+  "root_cause": "同一昵称既是真实账号（fake=0）又是生成账号（mock:小燕子 fake=8）。agent._scan_produced 只按目录名映射，先命中 known 里的真实账号，把 mock 阶段产出的 8 张记到真实账号上；服务校验 fake 上限时拒绝。服务端 _collect_local_produced 按 stage 决定 mock: 前缀，agent 没有同步。",
+  "fix": "agent 扫描时 mock/mock_user_text 阶段强制映射到 mock:<base>，其它阶段才允许 mock: 回退；本地构造同名真实+mock 用户树回归通过。已部署 work2 并重启，sup-51a928b0467d 重新排队。",
+  "tags": [
+   "supplement",
+   "agent",
+   "produced",
+   "mock-user",
+   "nickname-collision",
+   "callback-reject",
+   "fixed-deployed"
+  ]
+ },
+ {
+  "date": "2026-12-07",
+  "error_message": "补图批导出后下载失败：manifest 里的 3 个 zip（1baa/a7db/44ec）远端文件不存在，scp Connection closed/FAIL。",
+  "root_cause": "delivery._prune_old 在每次导出完成后只保留 REVIEW_DELIVERY_KEEP 个 done zip。batch_c71 每轮把 keep 设为 len(candidates)+3（如 11），但批处理会连续跑多轮导出、下载滞后，较早但尚未下载的 zip 被 prune 删除；manifest 仍记录旧路径。",
+  "fix": "batch_c71 导出时 keep 调到 max(60, len+3)，为下载留足窗口；单独重导这 3 个 plan 并把 manifest 条目替换为新导出；已下载 36/36。经验：导出→下载→删远端要尽快，或保留数远大于一个批次。",
+  "tags": [
+   "supplement",
+   "delivery-export",
+   "prune",
+   "manifest",
+   "race",
+   "fixed-deployed"
+  ]
+ },
+ {
+  "date": "2026-12-08",
+  "error_message": "训练数据_20261205_v1 任务 gen-28d51781eb8d 标记 done，但 22769 张复核图没取到帧（日志：无法打开视频 … 下次 review 会重试）；审图台训练数据只看到 31563 张旧图而不是磁盘上的 20 万张。",
+  "root_cause": "两层：(1) 训练任务夜间跑时 goofys 抖动，OpenCV 打不开部分 OSS 录屏被跳过，退出码 0 → 任务照样 done；(2) review-service 启动扫描的 _iter_dataset 在 os.walk 之后逐文件 stat，训练任务并发重写 review/ 导致 FileNotFoundError，异常被 scan_all 捕获后整轮 dataset 源跳过，items 停留在旧索引；随后一次性扫描又在 delivery 树遇到遍历中目录被删（另一 FileNotFoundError，_walk_error 全量抛出）直接 status=error。review_service/.env 里 REVIEW_SCAN_ON_START=0 还让重启不再自动补扫。",
+  "fix": "indexer._iter_dataset 对单文件 FileNotFoundError 跳过；_walk_error 对 FileNotFoundError 只告警跳过目录（其余 OSError 仍抛，数量骤降有 partial 保护）；新增 scripts/retry_gen_job.py 用同一命令建一个跟踪用的新 job 重试缺失帧（review 会跳过磁盘已有图），完成后同步 scan_all；已用 systemd-run 启动 gen-1face5f5852b 补跑。经验：训练任务 done ≠ 数据齐全，要看 '* 张没取到帧' 警告；并发写目录时索引必须容忍单点 ENOENT。",
+  "tags": [
+   "indexer",
+   "dataset-review",
+   "goofys",
+   "fuse",
+   "enOENT",
+   "training",
+   "retry",
+   "fixed-deployed"
+  ]
+ },
+ {
+  "date": "2026-12-08",
+  "error_message": "补跑 gen-a57148346bad 在 render 开头崩：OSError: [Errno 95] Operation not supported（append_jsonl → rejected.jsonl，goofs 不支持 O_APPEND）；另一个补跑 gen-98dd50582fc2 在扫描时瞬时 FileNotFoundError 读 comments.jsonl（文件其实存在）。",
+  "root_cause": "render() 把全部 224,099 个 unit 都写进 index.jsonl，但其中 22,769 张因上轮取帧失败从未画图；下次跑 reconcile 把「index 有、盘上没有」当作用户删图，第一条 append 到 rejected.jsonl 就撞 goofs 的 O_APPEND 限制崩溃（还留下一条假删除）。另外 OSS 挂载在并发重负载下会对随机文件瞬时 ENOENT，扫描/读取一次失败就整轮退出。",
+  "fix": "review.render 只把盘上真有图的 unit 写进 index.jsonl；append_jsonl 对 O_APPEND 不支持时退回整文件重写；common.read_jsonl / 新增 read_text_with_retry 对瞬时 ENOENT 重试 3 次×1s；sources 的 summary/comments 读取改用带重试版本；retry_gen_job 整轮最多 3 次；已把 index.jsonl 过滤成 201,466 行（201,009 张在盘）、rejected.jsonl 清成无害占位行；goofs 对空文件写入不生效，空内容需用占位行而非截断。",
+  "tags": [
+   "dataset-review",
+   "index-reconcile",
+   "goofs",
+   "O_APPEND",
+   "errno95",
+   "enOENT",
+   "retry",
+   "fixed-deployed"
+  ]
+ },
+ {
+  "date": "2026-12-08",
+  "error_message": "训练数据 JEV 图片审查 1000/1000 全 reject；用真实类型（训练横条）直接调 typesafe.ai 时大量 400 Invalid image dimensions / 请求被拒。",
+  "root_cause": "两层：(1) `jev.py` 对所有图片请求硬追加「整帧截图、绿框圈出目标评论」，但 dataset 是评论横条、评论框按 PALETTE 多色、顶部黑条是标注标题、冒号/表情分别是青/黄小框，dataset-v3 提示词又从未定义这些标记；(2) typesafe.ai 要求带图片的请求必须发 `TypeSafe-Danger-Zone-Images: true`，服务代码没发，图片请求直接 400。",
+  "fix": "新增 dataset-v4 提示词（明确横条/黑条/彩色评论框/灰文本框/青色冒号框/黄色表情框/白边）；`_image_note(source)` 按来源生成追加语（dataset=横条描述，其余仍为整帧绿框）；图片请求补 `TypeSafe-Danger-Zone-Images: true`。本地真实 1000 张复跑：旧提示词 0 pass → 新提示词 599 pass / 401 reject（维度受尺寸预处理影响，短边<280需补白）。",
+  "tags": [
+   "jev",
+   "dataset",
+   "typesafe",
+   "prompt",
+   "image-header",
+   "fixed-local"
+  ]
+ },
+ {
+  "date": "2026-12-08",
+  "error_message": "JEV dataset-v10 1000 张里 45 张 verdict=pass 仍被自动建议拒绝：25 张 score≤3 触发 manual.max_score，20 张 title_merge noul≥0.6 触发标题拼接守卫；抽查 930_kuaishou_9-29-12-35_0-6885_f084490_01.jpg、20-20-20-58_f028842_01.jpg 等标题与框内是同一条评论，属误判。",
+  "root_cause": "`_strip` 的标注标题格式是 `{unit.i} 昵称: 正文`，正文截断到 34 字、末尾可附 `[表情]` 清单，并且会与下方评论框重复展示同一条评论；提示词却把「标题与框内不一致」也算合并错误。title_merge noul 实测 187/1000 ≥0.6，423 张 reject 中 47 张只有 title_merge 一个标记（抽查正常）。",
+  "fix": "待校准（2026-12-08 图片额度已返回 402，未能复跑验证）：标题检查改为只看黑条内部是否出现两个不同昵称；截断、[表情] 清单、与框重复都不算。代码侧 title 守卫不应覆盖 verdict=pass，pass+高 title noul 应转人工而不是自动拒绝。",
+  "tags": [
+   "jev",
+   "dataset",
+   "prompt",
+   "title-merge",
+   "false-reject",
+   "known-issue",
+   "blocked-402"
+  ]
+ },
+ {
+  "date": "2026-12-08",
+  "error_message": "用户指出 12-30-13-50_f082972_01.jpg、09-06-10-00_f110408_01.jpg、8--05-12--30_f381510_01.jpg、8--02-11--25_f160636_01.jpg、18-00-19-01_f139928_07.jpg 都没问题，但 dataset-v10 全判 reject。",
+  "root_cause": "五张横条的共同点是黑条标题上方/右侧还露出底层截屏里的上一条评论（`_strip` 的 cap_h=22 + pad=10 把相邻行带进来），提示词却让模型把「标题里两段昵称：正文 / 标题与框内不一致」当合并错误，模型把黑条外的相邻评论读成第二条评论。另有 text_faded 误报：白字叠在视频背景上但清晰可读，被当成淡出。",
+  "fix": "dataset-v11：标题检查只看黑条内部，明确黑条外（上方/右侧）底层截屏文字是相邻评论；标题截断、末尾 [表情] 清单、与框重复均不算问题；冒号框 1-2px 抗锯齿不算错位；白字清晰可读不算淡出。`_image_note` 同步说明黑条只覆盖左侧。代码侧 title_merge 守卫不再覆盖 verdict=pass（新增单测）。因 TypeSafe 402，v11 尚未实跑验证。",
+  "tags": [
+   "jev",
+   "dataset",
+   "prompt",
+   "title-merge",
+   "text-faded",
+   "false-reject",
+   "v11",
+   "pending-verify"
+  ]
+ },
+ {
+  "date": "2026-12-08",
+  "error_message": "dataset-v11 实跑：1002_kuaishou_14-31-18-26_0-9538_f230818_01.jpg（标题拼了两条评论的单元）被判 pass；12-30/09-06 两张用户确认正常的横条仍被判 reject。",
+  "root_cause": "(1) v11 把标题检查收窄为“只看黑条内部两个昵称”，但标题字号太小/顶部被裁，模型读不出第二个昵称，title_merged 仅 0.25；(2) 12-30/09-06 的文字被评论框/灰色文本框边线压住顶部，模型坚持判“切字/文本框问题”，尽管 detail 探针置信很低。",
+  "fix": "已验证方向：把标题区域放大 2x 作为第二张图（img2）发送后，1002 判 merged（昵称不同 0.75），正常图判 single；需在 livepipe 出横条时生成 <name>.title.jpg，并让 review_service.jev 支持 img2。另可把“score≥4.4 且 conf<0.6 的 reject”转 manual（65 张，人工 129→194），避免误自动拒绝。",
+  "tags": [
+   "jev",
+   "dataset",
+   "v11",
+   "title-zoom",
+   "false-pass",
+   "false-reject",
+   "pending"
+  ]
+ },
+ {
+  "date": "2026-12-08",
+  "error_message": "用户指出 14-05-16-00_f024312_01.jpg（5 个 😂 只框了部分）和 14--32-16--00_f137872_01.jpg（第二行 3 个 👍 没框）都判了 pass；dataset-v11 漏掉部分/折行表情漏框。",
+  "root_cause": "横条生成时 index_row 把没有 box 的表情直接过滤掉，只把有框表情写进 index；JEV 看图时又只注意到已有黄框，没逐个数未框表情，导致漏框被放过。14--41-16--20_f007022_01 也是同类。",
+  "fix": "index_row 新增 emoji_total/emoji_missing（从 unit.recs 的全部 emojis 统计，不改变 records 里只保留有框表情的标签合同）；_dataset_extra/build_state 把「正文表情数/表情漏框数」传给 JEV；dataset-v12 提示词规定 表情漏框数>0 直接 reject。带计数实测：14-05(missing=2) reject conf .83，14--32(missing=3) reject conf .88，18--04(missing=0) pass。注意：旧 index.jsonl 没这两个字段，需重跑 review 才生效。",
+  "tags": [
+   "jev",
+   "dataset",
+   "emoji",
+   "box-coverage",
+   "false-pass",
+   "v12",
+   "deterministic"
+  ]
+ },
+ {
+  "date": "2026-12-08",
+  "error_message": "交付包出现完全相同的图：10.31_快手 774 张里 228 张字节级重复（如 快手用户1679898667206 的 6/20/27/34.jpg 同 md5；粉丝团榜7HZM.LMZ 36 张只有 6 张不同）。",
+  "root_cause": "scripts/body_only_batch.py 的回退分支在 batch_body 没出图时，为凑 --count 直接复制目标自己的真图；batch_body 对 no_candidate（句子像素宽配不上）、NO_INK/EMOJI_ONLY、过闸失败的位置不出图，而交付落库/导出只按源路径去重、不看内容。work1 job-17291a72019a 日志：345 个补图位只改写 117、回退 228，与交付包重复数完全吻合。",
+  "fix": "body_only_batch 去掉复制回退：失败槽位写 shortfall.json，不再产出重复；新增 LLM 补句（gen_bodies --remote --strict-bucket，按失败槽位的像素宽取相邻字数桶，失败后只重试失败槽位）；review_service 自动补缺第一轮 body_only、第二轮起 strategy=other_base：batch_produce 借其他真实用户底图（names 里 exclude_dirs 排除目标自己的目录）按目标名字重画，再 batch_body 改正文；_collect_local_produced / agent 支持 mock_real 与 mock_body_text 到真实账号的映射。部署 work1/work2；review-service 尚未重启（权限策略拦截）。服务器缺 NLP_API_KEY，LLM 补句暂只在本地可用。",
+  "tags": [
+   "supplement",
+   "duplicate",
+   "body-only",
+   "llm",
+   "other-base",
+   "fallback",
+   "mock_real"
+  ]
+ },
+ {
+  "date": "2026-12-08",
+  "error_message": "训练数据_20261205_v1 补跑 gen-e443a98a6f29 只画出 55 张，22633 张“无法打开视频”被跳过（工作日志 [warn] 视频取帧失败，跳过 …/SVID_20261023_082905_3.mp4）。",
+  "root_cause": "review 顺序读 3GB 级 OSS 视频时 goofys 进程 RSS 持续上涨（实测每读 1GB 涨约 350MB），/usr/local/bin/goofys-healthcheck.sh 在 1.8GiB 阈值触发 lazy-unmount + restart，正在解码的 FUSE 句柄全部断掉；sources._video_meta 只有 3×2 秒重试、review.render 的取帧失败直接跳过整个视频，等不到挂载恢复。",
+  "fix": "新增 livepipe/tools/dataset/localvideo.py：>1GB 的挂载内视频用 OSS v1 签名 GET（纯标准库）直连下载到 data/review-service/video-cache 再解码，完全绕开 goofys；review.render 下载失败回退原路径，并对取帧异常按 15/30/60/120/240s 退避重试 5 次（LIVEPIPE_VIDEO_RETRIES），重试复用同一下载；sources._video_meta 改为 5/15/30/60s 退避 + 直连下载兜底；goofys 健康检查阈值 1.8G→2.0G（goofys 0.24 无 read-ahead 参数）。work1 实测 3.00G 视频下载字节一致、下载进程 RSS 38MB 不涨、帧 168 解码成功，失败视频 _video_meta 0.4s 成功；已部署 work1/work2 并重排补跑 gen-4e5b8978a6d9。",
+  "tags": [
+   "dataset",
+   "goofys",
+   "oss",
+   "video",
+   "retry",
+   "review",
+   "fuse"
+  ]
+ },
+ {
+  "date": "2026-12-08",
+  "error_message": "补跑 gen-4e5b8978a6d9 在 render 开头崩：rejected.jsonl 第 491 行是 NUL 字节串，json.loads 抛 JSONDecodeError: Expecting value: line 1 column 1 (char 0)。",
+  "root_cause": "goofs 重写 rejected.jsonl 时写入被中断，留下 NUL 半行；review.reconcile/restore 直接 read_jsonl，一行坏就整轮退出，20 万张补跑无法继续。",
+  "fix": "review.py 新增 _rejected_rows：JSONDecodeError 时逐行抢救，有有效行则跳过坏行并用 write_jsonl 重写自愈（日志告警）；整个文件都无效时仍抛错，避免挂载返回 HTML 错误页时静默清空删除记录。reconcile/restore 改用该读取器。回归：test_reconcile_heals_corrupt_rejected_line / test_reconcile_keeps_raising_on_non_json_file。",
+  "tags": [
+   "dataset",
+   "review",
+   "goofys",
+   "jsonl",
+   "retry",
+   "corruption"
+  ]
+ },
+ {
+  "date": "2026-12-09",
+  "error_message": "apply_retime_replacements.py --extracted-only 同步 交付/10.31_抖音_最终交付_853张 时进程被杀：Exit code 137（SIGKILL）。",
+  "root_cause": "脚本按 zip 分组把全部 5,497 张生成图一次性 read_bytes 进内存（约 840MB+），当时机器还有 md5/打包任务在跑，内存/时间压力下被杀；命令未写入任何文件。",
+  "fix": "改用已重写的同名 zip 直接 `unzip -o <zip> -d 交付/10.31_抖音_最终交付_853张` 覆盖刷新：853 张与 zip md5 全等，重复 87→1（zip 内同样保留，属 290 硬缺口）。脚本若再用于解包目录同步，应改为逐条流式读写。",
+  "tags": [
+   "delivery",
+   "retime",
+   "extracted-sync",
+   "exit137",
+   "oom"
+  ]
+ },
+ {
+  "date": "2026-12-09",
+  "error_message": "review_service/supplement.py 的 _emit_generated 循环里 `name = str(user['account'])` 遮蔽了同名参数（stage 名 'mock_refill'/'realbase_refill'），导致本轮 batch_produce 的输出目录与 names.json 用最后一个账号名命名。",
+  "root_cause": "函数参数 name 在 for 循环里被重新赋值后未恢复；_collect_local_produced 读命令里的 out 所以功能没炸，但目录名与测试/约定（realbase_refill_auto2）不一致，跨轮 manifest 发现也依赖这个错名。",
+  "fix": "循环变量改名为 display_name；_emit_generated 的 names.json/输出目录/used_bases 用回 stage 名 + suffix。补图测试 80 passed。",
+  "tags": [
+   "supplement",
+   "batch_produce",
+   "shadowing",
+   "naming",
+   "refill"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "第四轮补图替换后复扫出现新的「同帧 + 连续序号」组（快手+-风-、视频号+翁同彪/容夏/万事如意 各 consec +2）；补图产物与已有交付图画面看起来相同。",
+  "root_cause": "other_base/批量补图产物是 PNG，apply_retime_replacements.to_jpeg 以 quality=92, optimize=True 重新编码；两张视频画面仅有 JPEG 噪声级差异时，转码后画面区域 crop(0.16h~0.46h) 的像素 md5 会变得完全相同。按转码前像素做去重/过滤会漏判这些近重复。",
+  "fix": "finalize 改为对「apply 实际写入的字节」（非 JPEG 先按 to_jpeg 同参数转码）计算画面 md5；并直接按扫描规则做槽位分配：候选换入后该画面组补图 ≤3 且组内无相邻序号（至少一张补图）才接受。重扫无新增违规、无变差账号。",
+  "tags": [
+   "retime",
+   "jpeg",
+   "frame-hash",
+   "delivery",
+   "duplicate",
+   "apply_retime_replacements"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "整行重画样张的正文字句出现怪空格、末尾带「立即订阅/提醒我」、或整句与画面里的评论重复；微博语料被截成半句（如「这个品牌值得被更多」）。",
+  "root_cause": "content 来自 OCR：emoji 位置留下空格、浮层按钮串被并进行文本；微博行宽只截首行；选句只按宽度 pick，未排除当前帧已出现的评论。",
+  "fix": "正文池 clean_text（折叠空白、去 CJK 间空格）并剔除按钮串与含冒号粘连行；渲染时排除与当前帧任一评论互为子串的候选；微博样张借同场抖音完整句（--body-roots）。",
+  "tags": [
+   "redraw",
+   "body-text",
+   "ocr",
+   "weibo",
+   "prototype"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "整行重画样张三处不对：视频号名字发白（真图是灰）、微博名字色不匹配、快手/抖音/视频号重画行左侧比上下行缩进；另外同一张图出现两个绿框。",
+  "root_cause": "①名字色默认值按平台写死，视频号/微博名字色随账号变（灰/白），且冒号应与名字同色；②行首用了被替换行自己的 box 起点（药丸之后的 x），与同帧评论最左列不一致；③底图取的是交付原图，本身带该账号绿框，未抹掉就重画；微博气泡检测被右侧「提醒我」浮层撑坏，框比行高。",
+  "fix": "名字色取该账号交付截图实测（无截图可 --color 覆盖），冒号同色；行首取同帧评论最左文字列众数（快手 30/抖音 41/视频号 30/微博 33）；新增 wipe_green_box 先抹掉底图自带绿框（限替换行±30px）；微博绿框改用行 box 而不是 bubble_bounds；方案页每平台加交付真图对照。",
+  "tags": [
+   "redraw",
+   "name-color",
+   "alignment",
+   "green-box",
+   "weibo",
+   "channels",
+   "prototype"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "样张只写了账号名（榜5/@叁叁），没有目标用户自己的等级药丸和完整用户名（榜5 实际是药丸「榜5」+ 西瓜🍉、@叁叁 前面有 ✦6 药丸）；正文来自直播评论，带 OCR 空格/按钮串/截断。",
+  "root_cause": "重画只画了账号名字文本；rows.jsonl 的 text 把药丸并进名字或丢掉 emoji，文本无法还原完整用户名；正文从语料 content 取，质量不可控。",
+  "fix": "从该账号交付真图按 badge_left/box/colon_box 抠「药丸+完整用户名+冒号」sprite（柔边 alpha），贴到行首再写正文；账号不在 manifest 时用 --sprite-image/--sprite-box；正文改用 LLM 句库 mock/data/bodies_llm_live.jsonl（48 条）。",
+  "tags": [
+   "redraw",
+   "badge",
+   "username",
+   "sprite",
+   "llm-bodies",
+   "prototype"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "抖音重画行整体比上下行右移约 40px（左侧没对齐）。",
+  "root_cause": "frame_text_left 用同帧评论 box 起点众数；抖音无药丸行名字从固定名字列 x≈85 起，有药丸行从 x≈40 起，帧内 80~86 的行略多，众数取到 85。",
+  "fix": "改取同帧评论 box 起点最小值（视觉左边缘=药丸列），抖音 x40；重出四平台样张和方案页第四节。",
+  "tags": [
+   "redraw",
+   "alignment",
+   "douyin",
+   "prototype"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "抖音重画行仍比上下行偏右 6~7px（药丸 ✦6 在 x41，邻居药丸在 x34/35）。",
+  "root_cause": "同帧评论 box 起点最小值是 40，但抖音药丸的圆角左缘在 34；OCR box 起点比药丸左缘晚 5~6px，直接拿 box 起点当药丸列会右移。",
+  "fix": "行首改为 min(同帧最小 box 起点, 平台药丸列)：douyin 34；重出抖音样张与方案页第四节。顺带重写第六节待确认事项与第三节流程。",
+  "tags": [
+   "redraw",
+   "alignment",
+   "douyin",
+   "doc",
+   "prototype"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "训练集 JEV 审查所有请求返回 400：{\"error_type\":\"api_usage_error\",\"message\":\"Invalid image dimensions.\"}",
+  "root_cause": "训练复核横条约 800×100，JEV 图片接口要求宽高都在 280–1568、面积 78,400–2,458,624；review_service._image_asset_path 原样发图，短边 100 <280 被拒。此前 1000 张校准脚本是先在外部补白到 940×280 再发，所以线上代码路径没覆盖这个约束。",
+  "fix": "在本地入口 data/jev-dataset-local/run.py 增加 _normalized_asset：等比缩到最长边 ≤1568，白底补到两边 ≥280 且面积达下限；monkeypatch jev._image_asset/_image_asset_path，不改生产代码。补白后 3/3 成功，全量 226,488 张 0 张无决策。",
+  "tags": [
+   "jev",
+   "dataset",
+   "image",
+   "dimensions",
+   "padding"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "训练集 JEV 批量在 20 worker 下全部卡住，FUSE 读取 15s 超时；系统 14G 内存用满、swap 10G。",
+  "root_cause": "本机 goofs 挂载进程 RSS 涨到 10.5G（已知大 index/大量小文件读取的泄漏），读 review/ 图片时 FUSE 锁 inode 卡死，worker 全停在 fuse_lock_inode。",
+  "fix": "不再读挂载点：download_pending.py 用 oss2 + ~/.aws/credentials 直连 OSS，把待审 69,844 张图与 index.jsonl 镜像到 data/jev-dataset-local/{cache,mirror}，run.py 的 REVIEW_TRAINING_ROOT 指向 mirror、_normalized_asset 优先 cache。goofs 后被系统重启，内存恢复。直连下载 50–500 张/s。",
+  "tags": [
+   "goofs",
+   "fuse",
+   "oss2",
+   "memory",
+   "dataset",
+   "jev"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "JEV 批量实际 breaker=3、并发=8，命令里传 JEV_BATCH_MAX_ERRORS=30 JEV_CONCURRENCY=20 没生效，连续 3 次 timeout 就熔断。",
+  "root_cause": "review_service/config.py 的 _int_env 对超出 [low,high] 的值回退 default，不做 clamp：JEV_CONCURRENCY 上界 16（传 20→默认 6/8）、JEV_BATCH_MAX_ERRORS 上界 20（传 30→默认 3）。",
+  "fix": "按合法上界传参：JEV_CONCURRENCY=16、JEV_BATCH_MAX_ERRORS=20、JEV_TIMEOUT=30；用 /proc/<pid>/environ + jev._concurrency() 复核后再跑。",
+  "tags": [
+   "jev",
+   "config",
+   "env",
+   "circuit-breaker"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "在另一个 Python 进程调用 jev.stop_batch(job_id) 后，正在跑的批量不停止，状态一直 running。",
+  "root_cause": "_run_batch 的 stop_event 是进程内 _BATCH_STOPS 字典里的 threading.Event；stop_batch 在别的进程只能写 DB 的 stop_requested，跑批进程从不重读该字段。",
+  "fix": "本机续跑用 kill 进程 + 把 jev_batch_jobs 状态标 failed/stop_requested=1，再重新 start_batch；已产生的 decisions 按 idempotency_key 复用，不会重复调 API。",
+  "tags": [
+   "jev",
+   "batch",
+   "stop",
+   "sqlite"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "本机自测导入脚本时 sqlite3.OperationalError: disk I/O error，且 0 行写入的汇总具有误导性。",
+  "root_cause": "测试库复制到 /tmp（7.5G tmpfs，已用 6G）：480MB SQLite 副本 + 226k decisions 插入和 WAL 把 tmpfs 写满，DELETE/INSERT 无法可靠落盘；单条 INSERT 直接报 disk I/O error。",
+  "fix": "自测库放到磁盘目录（/home/puyu）而不是 /tmp；正式导入前 --dry-run 核对 item_id，正式导入用 sqlite backup API 备份、5,000 行分批提交。",
+  "tags": [
+   "sqlite",
+   "tmpfs",
+   "import",
+   "disk"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "整行重画擦掉底图原评论行后，原文字位置仍留一圈浅色字形残影（快手/视频号样张实拍可见）。",
+  "root_cause": "rows_mock.erase_ink 用区域内暗像素中位数作为单一填充色。评论气泡是半透明底、视频透出后各处深浅不同；原文字像素被替换成常量色后与周围底色不一致，形成文字形状的浅色印章。",
+  "fix": "redraw_row_preview.erase_row_soft：以 |pixel-bg|>18 找前景（文字/药丸/表情），先把前景替换成全局底色，再做 9×9 中值滤波得到本地底色，用本地底色回填前景并膨胀 2px 盖住抗锯齿边。",
+  "tags": [
+   "redraw",
+   "erase",
+   "ghost",
+   "jpeg",
+   "bubble"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "视频号 激情M 等账号重画后名字暗、正文纯白，整行两截感；sprite 在较亮底图上几乎看不清。",
+  "root_cause": "这些账号的交付真图整行处于淡出态（名字 ~58–95、正文 ~108–151），sprite 原样搬运后名暗；render 固定用纯白画正文。",
+  "fix": "新增 measure_body_color 从该账号真图正文亮像素测色，render 增加 body_color 参数；批量侧按账号传入。名字/药丸/正文一起保持该账号的淡出亮度。",
+  "tags": [
+   "redraw",
+   "dim-capture",
+   "body-color",
+   "sprite"
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "error_message": "把新脚本 scp 到 work1/work2 后 `python3 -I scripts/redraw_row_fill.py --help` 失败（PIL 缺失 / 模块导入失败）。",
+  "root_cause": "服务器系统 python3 没有 PIL；且 redraw_row_preview.py 里 REPO 写死本机绝对路径 /home/puyu/github/LiveMonitorMockScale，服务器上 sys.path 指错导致 rows_mock 导入失败。",
+  "fix": "REPO 改为 Path(__file__).resolve().parents[1]；服务器统一用 /root/miniconda3/envs/livemonitor/bin/python（PIL 13.0.0 + numpy 2.5.4）。",
+  "tags": [
+   "deploy",
+   "server",
+   "python",
+   "PIL",
+   "path"
+  ]
  }
 ]

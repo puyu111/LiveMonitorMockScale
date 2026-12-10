@@ -4,12 +4,83 @@
 > [`mock_scale/docs/工程结构.md`](../mock_scale/docs/工程结构.md) 为准。
 > 这里只记**容易找错入口**的文件；新增/改名时追加一行。
 
+## 2026-12-10 新增：训练集 JEV 本机全量审查
+
+| 路径 | 作用 |
+|---|---|
+| `data/jev-dataset-local/run.py` | 本机 JEV 批量入口：初始化本地 DB、`--session` 起 `jev.start_batch`、`--export` 导 decisions/reviews；内置图片尺寸归一化（白底补到 ≥280px）与本地 cache 优先 |
+| `data/jev-dataset-local/download_pending.py` | 用 `~/.aws/credentials` + oss2 直连 OSS，按 DB 待审清单下载 `review/<name>.jpg` 到 `cache/`，并忽略已存在文件（断点续传） |
+| `data/jev-dataset-local/mirror/<session>/review/index.jsonl` | 训练复核 index 的本地镜像，`run.py` 用 `REVIEW_TRAINING_ROOT` 指到这里，避免读 goofs 挂载 |
+| `data/jev-dataset-local/final_verdicts.jsonl` | 每项最终状态（pass/reject/manual + confidence/score/noul/prompt_version），供回灌生产 |
+| `data/jev-dataset-local/manual_pending.jsonl` | 29,146 项人工待审清单 |
+| `data/jev-dataset-local/review.db` | 本机审查结果（decisions/reviews/jev_batch_jobs）；cache/mirror/logs/DB/JSONL 已 `.gitignore` |
+| `scripts/import_jev_dataset_results.py` | 把本机 decisions/reviews JSONL 回灌生产 review.db：item_id 校验、sqlite backup 自动备份、reviews 人工优先 upsert、decisions 按 idempotency_key `INSERT OR IGNORE`、写 audit；支持 `--dry-run/--no-backup/--allow-missing` |
+
+## 2026-12-09 新增：撞库单账号图数统计
+
+| 路径 | 作用 |
+|---|---|
+| `scripts/report_match_room_account_images.py` | 扫 OSS `撞库结果/**/标记图/`，按直播间（场次×平台_频道）一 sheet 输出每个单账号的实际弹幕图数；`--root` 撞库结果根、`--out` xlsx 路径 |
+| `撞库名单/单账号弹幕图数/撞库各直播间单账号弹幕图数.xlsx` | 产物（gitignore 目录；133 个有命中图房间 + 汇总，55,255 张；只含命中账号，未命中复核图不计）。09-07～09-10 的 24 行「平台_账号」已手工改为「平台_奇瑞汽车」，其余保持源目录名；重跑脚本会还原 |
+
+## 2026-12-07 新增：新计划首轮 body-only + 自动补缺 + 产出保留
+
+| 路径 | 作用 |
+|---|---|
+| `review_service/supplement.py` | `build_commands` 真实账号全部 body-only（不再 expand）；`build_refill_commands`/`_maybe_enqueue_auto_refill` 回调完成后自动补缺（缺口 0/连续 2 轮无增长/12 轮停）；`prune_plan_outputs` 每场次/平台保留最近 2 个 plan 产出 |
+| `review_service/config.py` | `REVIEW_SUPPLEMENT_AUTO_REFILL`（默认 1）、`REVIEW_SUPPLEMENT_REFILL_MAX_ROUNDS`（12）、`REVIEW_SUPPLEMENT_KEEP_PLANS`（2） |
+| `scripts/supplement_worker.py` / `scripts/supplement_agent.py` | 容忍 `batch_produce` 部分成功的 exit 3（stage `mock`/`mock_body`）；agent 把生成账号目录映射到 `mock:<name>` |
+| `scripts/refill_supplement_mock.py` | cluster_copy 改为复用 `supplement.build_refill_commands`（cap-aware、跳过无自己图的生成账号） |
+| `scripts/body_only_batch.py` | `batch_body` exit 0 但 0 产出时不再报错，按 `--count` 回退复制目标真图补满（用户名整簇不动）；work1/work2 已同步 |
+| `scripts/setup_goofys_protection.sh` | 三台 OSS 挂载机统一安装 goofys 防挂：systemd unit（Restart=always/内存上限）、4G swap、`goofys-health.timer`（探针超时两次或 RSS≥1.8G 时懒卸载+重启） |
+
+## 2026-12-06 新增：补图任务服务器（.168 / .169）
+
+| 路径 | 作用 |
+|---|---|
+| `scripts/supplement_worker.py` | `.168` 本地任务 worker：直连 SQLite 领 `queued/callback`、跑命令、扫产出、`job_callback`；systemd `supplement-worker.service` |
+| `scripts/repair_supplement_body_only.py` | 历史补图回修：目标原图 body-only 重写，新文件写 `<plan>__bodyonly/`，更新 file_rel |
+| `scripts/body_only_batch.py` | 按账号批量 body-only（目标原图只换正文，用户名整簇不动） |
+| `scripts/body_only_mock.py` | 真实账号补位：目标原图只换正文，用户名整簇/药丸/遮罩不动 |
+| `review_service/docs/方案跑图.html` | 真图/旧mock/新方案（body-only）三列，四平台实际跑图 |
+| `review_service/docs/真图vsMock图.html` | 真图/mock 对照，四平台 |
+| `scripts/refill_until_tolerance.py` | 按 5% 缺口容忍自动决定跑几轮 mock 正文补缺；连续无增长即停 |
+| `scripts/refill_supplement_mock.py` | 按补图计划每户缺口建 mock_body/mock_body_text job（全评论池/交付池），不重跑已出图 |
+| `scripts/supplement_agent.py` | `.169` 远程任务 agent：不碰 DB；`POST jobs/claim` 领单、本地跑命令、`jobs/{id}/upload` 传 tar.gz、回调；systemd `supplement-agent.service` |
+| `review_service/supplement.py` | 新增 `X-Executor-Token` 保护的 claim/progress/upload/callback；claim 下发 `supplement-plans/<plan_id>/targets_*.json` |
+| `/etc/nginx/conf.d/supplement-internal.conf`（服务器） | 内网 vhost：`172.16.1.168:80`，`allow 172.16.1.169; deny all;` → `127.0.0.1:8765`；不碰公网域名 vhost |
+
+## 2026-12-05 新增：审图返修方案（本地文档）
+
+| 路径 | 作用 |
+|---|---|
+| `review_service/docs/补位假图等级标修补方案.html` | 补位假图等级标丢失的修补方案（P0 药丸移植/P1 同档底图/P2 平台化），含四平台真实截图；本地文档，含真实昵称 |
+| `review_service/docs/审图返修方案.html` | 交付/撞库/补图不通过图的返修方案；含真实昵称截图，已 `.gitignore` |
+| `review_service/docs/审图返修原型.html` | 可交互前端原型：筛选/多选/计划弹窗/进度/前后对比/导出闸门；含真实昵称，已 `.gitignore` |
+| `review_service/docs/assets/audit/` | 方案用真实样例裁切（框多条 / 切字 / 贴边 / 对照） |
+
+## 2026-12-05 新增：返修功能（真实页面）
+
+| 路径 | 作用 |
+|---|---|
+| `review_service/rework.py` | 返修后端：候选（active + 不通过库 moved）、计划、local donor 执行器、crop 预览、导出检查 |
+| `review_service/tests/test_rework.py` | 返修测试：re-time 替换、无干净帧转 manual、撞库命中同步、moved 不通过库还原 |
+| `review_service/static/index.html` | 审图 tab 新增「返修」（`#/rework`）：筛选/计划/执行/前后对比/导出闸门 |
+| `review_service/delivery.py` | 真图导出排除 `reviews.status='reject'`（669 张漏出修复） |
+
+## 2026-12-05 新增：历史不通过迁移
+
+| 路径 | 作用 |
+|---|---|
+| `scripts/migrate_reject_copy.py` | 把历史 moved 不通过转复制：复制回原件、`copied=1`、保留库副本；dry-run/apply、幂等 |
+
 ## 顶层
 
 | 路径 | 作用 |
 |---|---|
 | `livepipe/` | ① 录屏 → 结构化评论 → 合格用户 → 交付树 |
 | `mock_scale/` | ② 借底图批量出片 + 换评论正文 |
+| `mock_scale/mock/make_spec.py` | 名单生成；`batch_produce`/`draw_text`（numpy/PIL）改成 `probe_corpus()` / `CorpusFit.feasible()` / `_font()` 内局部 import，review-service 的 `.venv-review` 不装 numpy 也能 import `generate_names`（2026-12-07） |
 | `out/` | 各批次产物（已 `.gitignore`；交付树在 `out/<批次>/<平台>/all_users_*`；直播全量账号在 `seg*/users.jsonl`；撞库结果含 `标记图/`）。**2026-11-17 起实体在 `/run/media/puyu/C0DE6A4BDE6A39B4/out/`**：配置里路径已改成该绝对根，且都带 `base_dir: /run/media/puyu/C0DE6A4BDE6A39B4`（缺省表情表路径仍写相对 `out/…`） |
 | `撞库名单/` | 活动方名单（xlsx；平台表头下面是人名）。**含个人信息，已 `.gitignore`** |
 | `review_service/.env` / `.env.example` | 全仓环境配置：真实文件在 `review_service/.env`（已 gitignore，含 JEV key、OSS 路径等），模板在仓库根 `.env.example`；livepipe / review_service / scripts / mock_scale 入口自动加载（service → 仓库根顺序），真实环境变量优先 |
@@ -481,7 +552,7 @@
 | `review_service/PLAN-JEV.md` | JEV 审图 v1.1 冻结实施计划：三张表、rejects/jev 函数与路由契约、main/indexer 接线、前端四条路由、路径安全与验收 |
 | `review_service/rejects.py` | 不通过库：交付/撞库人工拒绝物理移动 + manifest + 撤销 + 统计/CSV；扫描后 reconcile 防止迟到 UPSERT 重新激活 |
 | `review_service/jev.py` | JEV 决策代理：三来源提示词版本/回滚、choice/score/noul 调用、决策落库、422/429/451/超时/缺 key 回退人工、raw_json 脱敏；兼容真实 `answers` 包裹并用 `legend` 把索引分折算到 0–10；网关 502 中的地区限制归类为 `region_unavailable`；服务端后台批量任务（`jev_batch_jobs`、并发池、进度/停止、连续失败熔断）与 https+代理 keep-alive 连接复用；auto 模式三分类（通过/未通过写 reviews、人工留队）、人工优先、一次性回填影子决策；三来源提示词改为绿框完整性 + 通过/未通过/人工语义（delivery-v4/marker-v3/dataset-v3）；`JEV_MANUAL_POLICY=reject` 把非 review 的人工项自动按未通过落库（含一次性回填），status 暴露 `manual_policy/manual_pending`；`/jev/scope` 返回审核状态通过/人工（未审）/未通过分布，启动页可点击跳筛选；`POST /jev/reset` 把已审项重置为未审（只删 JEV/本地校验行，人工保留）；批量任务按本批累计 pass/manual/reject 计数，进度弹窗实时显示；`POST /jev/local_verify` 读交付 `manifest.json` 的 `roi/content` 做本地确定性校验（无第二昵称/冒号、无重复文字、纯表情有效 → pass；绿框超过 `LOCAL_VERIFY_MAX_ROI_HEIGHT` 时查同段 `comments.jsonl`，只有内容可拆成两条已知评论才判合并；合并/重复/非正面 → reject；缺 manifest 保持原状），人工行永不覆盖，写 `actor_type=local`；`verdict=review`（模型明确要求人看）在 `_suggest`/`_effective_suggestion` 中始终留人工，不会被 `manual.max_score` 或 `JEV_MANUAL_POLICY=reject` 改写成未通过，`backfill_manual_rejects` 也跳过 review；本地校验新增 `_text_contrast`（ROI 灰度 p95−p10，`LOCAL_VERIFY_MIN_TEXT_CONTRAST` 默认 150）抓淡出/半透明评论 `text_faded`，重复短语只在片段是 `comments.jsonl` 整条已知评论时才判 `content_repeated`；纯 JEV 判图：`JEV_SEND_IMAGE=1` 时把整帧 base64 放进 `assets` 发 `jev-preview`，state 带 `图像=img1（指纹=sha1）`，指纹进幂等键，文件缺失/超限回退纯文本；`pass` 未达阈值不被 manual policy 打成未通过 |
-| `review_service/training.py` | 训练复核独立模块：OSS `训练数据/` 数据集列表、从场次生成审图数据（`livepipe.dataset review`，视频路径重映射）、任务表 `training_jobs`、local/callback 执行器、`/api/training/*` |
+| `review_service/training.py` | 训练复核独立模块：OSS `训练数据/` 数据集列表、从场次生成审图数据（`livepipe.dataset review`，按 `(场次,平台)` 建录屏索引重映射，含嵌套日期场次与 `_live` 区间回找）、任务表 `training_jobs`（`skipped_json` 记缺失段落）、local 执行器「先入队返回 + 后台 prepare/run」、`/api/training/jobs/{id}/log` 日志尾部、`/api/training/*` |
 | `review_service/tests/` | `test_supplement.py` 补图单测；`test_dataset_ops.py` 训练移动/完成/build；`test_indexer.py` 遍历剪枝与扫描数量骤降保护；`test_training.py` 训练数据列表/视频映射/生成任务；`test_integration.py` 8799 隔离实例端到端 |
 | `review_service/static/index.html` | PC 版前端：登录、两级入口（审图/训练复核 → 传统/JEV）、传统审图四级联动、训练复核（数据集列表/从场次生成/人工审图/建立数据集）、灯箱、批量、补图、完成导出、审计与 token；JEV 启动页提交服务端后台任务并轮询进度/停止/恢复任务横幅；新增「本地校验 manifest」卡片（dry-run 预览通过/不通过/未知/人工保留 → 确认应用），JEV 审图默认只看「人工」，筛选为 人工/通过/未通过 |
 | `review_service/__main__.py` | `python -m review_service` 启动入口 |
@@ -647,7 +718,8 @@
 | `/etc/systemd/system/review-service.service` | `python -m review_service`，`Restart=always`，enabled |
 | `/etc/nginx/sites-available/live-audit.conf` | 80 → 443 301；443 TLS 反代 `127.0.0.1:8765`；已 symlink 到 sites-enabled |
 | `/etc/nginx/ssl/live-audit.cantotimes.com.pem` / `.key` | DigiCert 证书（叶+中间，SAN 含 www），key 600；2027-02-27 到期 |
-| `review_service/.env`（服务器） | `REVIEW_INDEX_SOURCE=oss`、OSS 结果/不通过根、`REVIEW_PUBLIC_BASE`、`REVIEW_COOKIE_SECURE=1`、`REVIEW_SUPPLEMENT_EXECUTOR=callback` |
+| `review_service/.env`（服务器） | `REVIEW_INDEX_SOURCE=oss`、OSS 结果/不通过根、`REVIEW_PUBLIC_BASE`、`REVIEW_COOKIE_SECURE=1`、`REVIEW_SUPPLEMENT_EXECUTOR=callback`、`REVIEW_DATASET_REVIEW_PYTHON=/root/miniconda3/envs/livemonitor/bin/python`（2026-12-05 生成审图数据修复） |
+| `/root/miniconda3/envs/livemonitor/bin/python` | 有 `cv2/numpy` 的解释器；local 生成审图数据必须用它，服务 venv 只装 Web 依赖 |
 | firewalld | 放行 `http`/`https`/`ssh`（`--permanent`）；默认只开 22 是外网打不开的根因 |
 | `/root/supp/gen.py` | 从 `supplement_jobs.commands_json` 生成按语料分链的 `c0/c1/c2.sh`（work1；`.169` 只放 c1/c2 与 meta） |
 | `/root/supp/c*.sh` / `c*.log` | 补图跑批分链脚本与日志；`--workers` 在启动前 sed 替换（168=2，169=1） |
@@ -673,3 +745,151 @@
 | `mock_scale/expand/expand_produce.py` | plan 阶段 `user_body_color()`：抽该用户自己图的前 6 张量干净正文色，中位数写入 users/jobs 的 `self_body_color` |
 | `mock_scale/eval/style_ab.py` | 结果页生成器：解析方案/结果画廊内嵌图，算颜色 A/B、同字高宽度比，写 HTML |
 | `mock_scale/docs/补图字体与颜色-结果.html` | 落地结果页（含真实昵称截图，已 `.gitignore`） |
+
+## 2026-12-07 新增：C71 批量补图运维脚本
+
+| 路径 | 作用 |
+|---|---|
+| `scripts/batch_c71.py` | work1 上跑 C71 以后 67 个 plan：`--verify` 本地校验+历史交付回退 pass 并逐场排队；`--run` 重排 failed/not_run；`--wait` 等全部 job 终态；`--export` 分批导出（累计 manifest，已导出 plan 不重复） |
+| `scripts/batch_c71_status.py` | 单行进度快照（verify N/67、plans 状态、假图数），给监控轮询用 |
+| `scripts/fetch_batch_c71.py` | 按 `batch-c71-exports.json` 把 zip scp 到本地 `交付/`，`--delete-remote` 校验大小后删服务器副本 |
+| `data/review-service/batch-c71.json` / `batch-c71-exports.json` | plan 清单 / 累计导出清单（work1，运行态数据） |
+
+## 2026-12-08 新增：训练数据索引修复 + 缺失帧补跑
+
+| 路径 | 作用 |
+|---|---|
+| `review_service/indexer.py` | `_iter_dataset` 逐文件 stat 容忍 FileNotFoundError（并累计 skips，>5% 判定 goofys 抖动、整轮 dataset 扫描作废保留旧索引）；`_walk_error` 对遍历中消失的目录只告警跳过，其余 OSError 仍抛；`_iter_dataset` 的 os.walk 也接 onerror |
+| `livepipe/tools/dataset/sources.py` | `_video_meta` 打开视频失败按 5/15/30/60s 退避重试，仍失败则用 `localvideo.ensure_local_video` 直连下载后量一次，最后才抛 SystemExit（一次瞬时失败不再让整轮 review 退出） |
+| `livepipe/tools/dataset/localvideo.py` | OSS 大视频直连下载：纯标准库 v1 签名 GET（不依赖 oss2），`OSS_MOUNT_ROOT` 下且 > `LIVEPIPE_VIDEO_DOWNLOAD_MIN_MB`（默认 1024）的对象流式下到 `LIVEPIPE_VIDEO_CACHE`（默认 `data/review-service/video-cache`，上限 `LIVEPIPE_VIDEO_CACHE_MAX_GB`=6），`ensure_local_video` 返回 `(路径, cleanup)`，下载失败回退 goofys 原路径；`LIVEPIPE_VIDEO_KEEP=1` 保留调试 |
+| `livepipe/tools/dataset/review.py` | `render` 每个视频先 `ensure_local_video` 再 `iter_frames`（避开 goofys 顺序读 3GB 推高 RSS 触发健康检查重挂），取帧异常按 15/30/60/120/240s 退避重试 `LIVEPIPE_VIDEO_RETRIES`（默认 5）次，重试复用同一份本地下载；启动时 `clean_video_cache` |
+| `scripts/retry_gen_job.py` | 用已完成 job 的保存命令新建一个跟踪 job（同一 out_dir，review 跳过磁盘已有图，只补缺失帧），完成后同步 `indexer.scan_all()`；在 work1 用 systemd-run 跑 |
+
+## 2026-12-08 新增：11.27广州车展 入队
+
+| 路径 | 作用 |
+|---|---|
+| `scripts/make_1127_configs.py` | 从 11-17 长测/10-20 微博模板生成 11-27/11-28广州车展 13 份 per-account 配置（素材=OSS 直播录屏/11.27广州车展，产物=直播产生结果/11.27广州车展/<日>/<平台>/<账号>；panels.manual 按段数复制模板 rect） |
+| `11-27广州车展_*.json` / `11-28广州车展_*.json` | 13 份 livepipe 配置（抖音3+快手1+微博3+视频号3，11.28 抖音2+视频号1） |
+| `~/脚本/ssh/batch_jobs1.json` | 追加 13 个 direct 任务（队列1，池化 worker 可帮工） |
+| work1 `oss-download-1127*.service` | 百度盘 `/直播录屏/11.27广州车展` → OSS `直播录屏/11.27广州车展` 直写，58/58 视频补齐；11.28 重复的「平台 账号」目录已清（保留平台/账号 正式布局） |
+| OSS `直播产生结果/11.27广州车展/<日>/<平台>/<账号>/segN/panels.json` | 58 个段的面板配置（`livepipe run <cfg> --only panels` 生成，platform/rect 与配置一致） |
+
+## 2026-12-08 · JEV 训练横条：表情漏框数与标题提示词
+
+- `livepipe/tools/dataset/review.py::index_row`：新增顶层 `emoji_total` /
+  `emoji_missing`（统计 `unit.recs[].row["emojis"]` 全部正文表情；`records[].emojis`
+  仍只保留有 `box` 的表情，标签合同不变）。`render` 的取帧失败跳过/进度日志是
+  2026-12-06 的未提交修复，一并入库。
+- `review_service/jev.py`（不进公开仓库）：`_dataset_extra` 读取
+  `emoji_total/emoji_missing`，`build_state` 输出「正文表情数/表情漏框数」；
+  dataset 提示词升到 v12，`表情漏框数>0` 直接 reject；标题只读黑条内部，
+  黑条外底层截屏文字不算；`_suggest` 的 title_merge 守卫不覆盖 verdict=pass。
+- `review_service/.env`：`JEV_BASE_URL=https://api.typesafe.ai`，
+  key 为 TypeSafe（不进 git）。
+
+## 2026-12-08 · 大视频走 OSS 直连 + 取帧长退避
+
+- 新增 `livepipe/tools/dataset/localvideo.py`：OSS v1 签名 GET 纯标准库下载（`_authorization/_open/object_size/_download_once/ensure_local_video/clean_video_cache`），重试退避 `RETRY_DELAYS=(5,15,30,60,120)`；work1 实测 3.00G 视频 12.5MB/s 下完、字节数一致，下载进程 RSS 38MB 全程不涨。
+- `livepipe/tools/dataset/review.py::render`：>1GB 视频先落本地再解码；`LIVEPIPE_VIDEO_RETRIES` 控制长退避重试；下载在重试循环外，重试复用本地文件，`finally` 清理。
+- `livepipe/tools/dataset/sources.py::_video_meta`：5/15/30/60s 退避 + 直连下载兜底；work1 实测失败视频 0.4s 读出 `(31.89, (590,1280))`。
+- `scripts/setup_goofys_protection.sh` + work1/work2 已装 `/usr/local/bin/goofys-healthcheck.sh`：RSS 阈值 1.8G → 2.0G（goofys 无 read-ahead 参数，help 已确认）。
+- 测试：`review_service/tests/test_localvideo.py`（签名/下载/复用/回退/缓存清理）、`review_service/tests/test_review_retry.py`（第 1 次取帧抛“无法打开视频”、第 2 次成功的 15s 退避重试与清理）。
+- `review.py::_rejected_rows`：`rejected.jsonl` 读坏行自愈（goofs 重写中断留下 NUL/截断行）——有有效行时跳过坏行并 `write_jsonl` 重写，整个文件都无效时仍抛错，避免 HTML 错误页把删除记录清空；`reconcile`/`restore` 统一走它。
+- `common.write_jsonl_atomic`：`.tmp` 写完再 `os.replace`，rename 失败（goofs 含 `+` 目录）退回整文件重写；`review` 的 `index.jsonl`/`rejected.jsonl` 写入改走它，挂载中途重启不会留下截断的大文件。
+- `scripts/setup_goofys_protection.sh`：健康检查默认阈值 3.0 GiB（`GOOFYS_RSS_LIMIT_KB` 可覆盖），并用 systemd drop-in 把 goofys 的 `MemoryHigh/MemoryMax` 提到 4G/5G（现有 unit 无需 FORCE_UNIT）。
+- `scripts/regenerate_duplicate_mocks.py`：按 spec 分组用 `batch_produce`（借其他用户底图、排除目标 dir）+ `batch_body` 生成唯一补图，只保留 body 过闸成品，按 `final/<corpus_hash>/<account>/NNN.png` staging；`--chunk` 限制单批账号数，`--rounds/--factor` 控制重试。
+- `scripts/apply_duplicate_replacements.py`：按 repair manifest 把生成图配对覆盖交付 zip 的复制条目（PNG→JPEG、原子重写、保留 .bak）；0176 实测 27 张 0 重复。
+
+## 2026-12-09 · 剩余重复图：同账号不同帧 re-time 重渲染
+
+- `scripts/retime_group.py`：按语料组从视频重抽干净帧并重渲染。`--mode douyin` 用 rows_mock 原语（擦气泡→写昵称+bodies 正文→绿框），每账号先用自己的帧（量名字色/徽章），不足用 filler 帧，每个画布只用一次，填满全部槽位；`--mode authentic` 用于非抖音：在同一账号评论出现的**另一帧**重抽干净画面，只按 `export_user_images` 的口径补画绿框（含换行续行合并、礼物/系统行按内容相似匹配），产出是同一账号另一时刻的真实截图。
+- 取帧用 `ffprobe frame=pts_time` 建 t→pts 表（`fps=帧数/末帧pts`，`idx=round(t*fps)`），再 `ffmpeg -ss pts`——VFR 录屏直接用 t seek 会落到别的一行；实测 11.8 seg2 t=702.9 映射到 pts=718.57，帧内容与 `_roi.jpg` 逐行对齐。
+- `--path-map` 翻译 `/root/oss-bucket`；`resolve_video` 对旧 manifest 的 `/root/livepipe_batches/...` 失效路径按 basename 到 `直播录屏/<session>` 下解析。
+- `scripts/retime_run_host.py`：主机侧串行跑分组列表（resumable，`status.json`/`done/`/`logs/<hash>.log`），work2/work3 各 24 组后台跑。
+- `scripts/apply_retime_replacements.py`：按 spec 的 `remaining` 槽位与 `<generated>/<group>/<dir_name>/NNN.jpg` 配对，一次重写每个 zip（PNG→JPEG q92，原包移到 OSS）。
+- 首批 10.20 上午抖音 145 户/1113 张已出（1113 个唯一画布、0 短张）。
+
+## 2026-12-09 追加：retime 提速与第三轮
+
+- `scripts/retime_group.py`
+  - `moov_pts(video)`：解析 MP4 moov 的 stts/ctts 得到逐帧 pts（无 ctts 时
+    pts=dts），`load_pts` 优先用它，失败回退 ffprobe；大视频取帧从分钟级降到
+    亚秒级。
+  - `build_plan(..., filler_factor=1.6)` + CLI `--filler`：按需放大补位帧池，
+    第三轮缺口抖音组用 3.0 重跑。
+- `scripts/retime_run_host.py`：`--path-map`、`--filler` 透传给 retime_group；
+  本地跑用 `--path-map /root/oss-bucket=/home/puyu/oss-bucket`。
+
+## 2026-12-09 · 交付全量问题扫描脚本
+
+- `scripts/scan_delivery_frames.py`：扫 `交付更新/*.zip` 内每张图视频区
+  （crop 0.16h~0.46h 原始像素 md5）找同账号共帧补图，ProcessPool 10 进程，
+  输出 `/tmp/frame_scan.json`；结果：2,046 账号、35,513 张补图与同账号
+  其他图共用同一视频画面。
+- `scripts/scan_delivery_dups.py`：用 zip 中央目录的 (CRC32, 解压后大小)
+  找字节级重复图（无需解压），并按 `交付清单.txt` 的真图数区分真/补；
+  另核对清单合计与目录内实际张数。结果：4,484 组 / 19,448 张重复，
+  其中 15,103 张补图与账号自身真图字节相同（旧 `body_only_batch` 复制
+  兜底产物）、1,145 账号、59/67 包；清单张数无不一致（6 例为同名账号
+  合并误报）；无 <5KB 坏图。
+
+## 2026-12-09 · 补图「一张真图最多利用 3 次」
+
+- `scripts/body_only_batch.py`：新增 `--max-base-reuse`（默认 3，0=不限）与纯函数
+  `plan_sources(images, count, cap)`：槽位数封顶 `cap × 真图数`，轮流用账号自己的
+  真图；超出的张数记 shortfall（服务端 other_base 用别人的底图补）。真实账号主路径
+  （`build_commands`/`build_refill_commands`/`repair_supplement_body_only.py`）
+  都经这里，统一受 3 次上限约束。
+- `review_service/supplement.py`：`build_commands` 与 `build_refill_commands` 的
+  body_only 命令显式传 `--max-base-reuse`（配置 `REVIEW_SUPPLEMENT_MAX_BASE_REUSE`，
+  默认 3）；`_emit_generated` 扫本 plan 下各轮 `*/manifest.json` 的 name+source，
+  把累计用满 3 次的底图写成 `{stage}_used_bases{suffix}.json` 并传
+  `--used-bases`。顺带修正循环变量遮蔽 stage 名 `name` 的 bug（改 `display_name`）。
+- `mock_scale/core/batch_produce.py`：新增 `--used-bases`（JSON `{名字: [素材路径]}`），
+  启动时预置 `blocked[name]`，同名不再选这些素材（plan_round 与尽力补位都生效）。
+- `scripts/scan_delivery_frames.py`：每条记录加 `over3_groups` / `over3_fakes`
+  （同一画面下补图 > 3 张即超限），汇总多打一行超限账号/张数。
+- 测试：`test_body_only_batch.py` 增 `plan_sources` 三条用例；
+  `test_supplement.py` 增 `test_build_refill_commands_blocks_bases_used_three_times`；
+  补图相关 80 passed。
+- 现交付扫测：1,263 个账号、25,537 张补图超过「一帧 3 次」（2,046 账号 / 35,513
+  张共帧中的大部分；3,480 个超限组带真图，76 组是跨轮借底图重复）。
+- `review_service/images.py`（2026-12-09 CDN）：`oss_key_for()` 按 `REVIEW_OSS_MOUNT_ROOT`
+  还原 OSS 键；`cdn_url()` 编码中文路径；`thumb_cdn_key()` 含源文件 mtime/大小；
+  `upload_thumb()` 懒上传 `REVIEW_CDN_THUMB_PREFIX` 并记 `data/review-service/cdn-thumbs.txt`，
+  失败退避 600s 后回退直出。`/api/thumb`、`/api/file`、`/api/rejects/{id}/file` 命中 CDN 回 302。
+- `review_service/config.py`：新增 `REVIEW_CDN_BASE` / `REVIEW_CDN_THUMB_PREFIX` /
+  `REVIEW_OSS_MOUNT_ROOT` / `OSS_BUCKET` / `OSS_ENDPOINT` / `OSS_CREDS`；`cdn_enabled` 属性。
+- `review_service/tests/test_cdn.py`：CDN 键映射、URL 编码、上传状态切换、失败退避。
+- `reports/整行重画补图方案.html`（2026-12-10）：自包含方案页（无外链资源；深/浅色、移动端自适应）。
+  残余 67 槽 / 14 账号真实数据表、三条卡点（body-only 复制、authentic 无帧、GAP_BAD/TAIL_BAD 补字两难）、
+  整行重画 6 步流程、保留/替换的闸门对照、实施排期与三条待确认；第四节为四平台真图对照
+  （base64 内嵌：每个平台「交付真图 → 2× 行放大 → 重画样张 → 2× 行放大」；重画的药丸/用户名/冒号
+  整段取自真图，正文来自 LLM 句库；卡片标注字高/绿框/行首 x）。
+- `scripts/redraw_row_preview.py`（2026-12-10）：整行重画原型/样张脚本。`--platform douyin|generic|
+  kuaishou_app|weibo --root <all_users_正面_3张以上> --target <账号> --out <dir>`，可选
+  `--sprite-image/--sprite-box`（账号不在 manifest 时从真图裁 sprite）、`--color r,g,b`。
+  复用 rows_mock 的 bubble_bounds/erase_ink/owner_row、单行+gap 过滤；先 `wipe_green_box` 抹掉底图自带
+  绿框（限替换行 ±30px）；行首取 min(同帧评论 box 起点最小值, 平台药丸列)（药丸列：快手 30 / 抖音 34 / 视频号 30 / 微博 33；OCR box 比药丸左缘晚 5~6px）；
+  从该账号真图整段抠「药丸+完整用户名+冒号」sprite（柔边 alpha）贴回；正文只取 LLM 句库（默认
+  `mock/data/bodies_llm_live.jsonl`）按像素宽挑选；绿框 douyin 5→589 / generic 16→484 /
+  kuaishou_app 16→591 / weibo 0→全宽且 y 贴行 box。
+- `mock_scale/mock/data/bodies_llm_live.jsonl`（2026-12-10）：LLM 自动生成的正文句库 139 条（5–18 字，
+  车/直播正向评论，无数字、品牌、@、表情），供整行重画样张/批量用；格式同 bodies.jsonl
+  （model/prompt_version/bucket/idx/text/chars/src）。不做人工审查；选句同句一轮 ≤2 次（批量同账号 ≤2、同包 ≤3）。
+- `reports/整行重画_效果图/`（2026-12-10）：真图 4 张（榜5/翁同彪/@叁叁/熊猫会飞）+ 重画样张 4 张
+  + 4 张备选，配 `zoom_real_*.png` / `zoom_redraw_*.png` 行放大图；README 记场次/底图/原行/重画/参数与
+  句库。重画的等级标与完整用户名（如 榜5 药丸 + 西瓜🍉、✦6 + @叁叁）为真图 sprite 搬运。文档第四节
+  内嵌真图对照用的 8 张图 base64。
+- `scripts/redraw_row_fill.py`（2026-12-10）：整行重画批量补图。`--spec`（残余行，含
+  `corpus_root/zip/dir_name/remaining`）`--delivery 交付 --out <gen> [--only ...] [--force]`；
+  输出 `<out>/<sha1(corpus_root|平台key)[:10]>/<dir_name>/NNN.jpg`，与
+  `apply_retime_replacements.py` 的 group/配对约定一致。逐账号从 corpus manifest 找目标行
+  （sprite/名字色/正文色），遍历其他用户正面帧 render；读交付 zip 该账号目录全部图的视频区
+  md5 作 avoid 集，成图 hash 命中即弃，保证每张替换图独占新画面组（≤3/不连续天然满足）。
+  同一句同账号 ≤2 次；已生成的账号默认跳过（`--force` 重生成）。
+- `scripts/redraw_row_preview.py`（2026-12-10 更新）：`erase_row_soft` 以「全局底色替换前景 →
+  9×9 中值估本地底色 → 回填+膨胀」整行擦除，消除半透明气泡上的字形残影；新增
+  `measure_body_color` 并把 `body_color` 传入 `render`，淡出态截图的名字/正文一起压暗；
+  `REPO` 改为按 `__file__` 推导（服务器部署不再依赖本机绝对路径）。

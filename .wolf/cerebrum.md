@@ -2,6 +2,14 @@
 
 ## Preferences（用户偏好）
 
+- **效果图必须带真图对照**（2026-12-10 用户）：每个平台的效果图旁边要放该账号的交付真图
+  （原行放大 + 重画行放大），名字色/冒号色/行首位置按真图校准；重画行左侧要与同帧其它评论的
+  最左文字列对齐（不是被替换行自己的起点）；平台名字色按账号取（视频号常见灰、微博常见白）。
+  **等级标和完整用户名要整段搬运**（用户 2026-12-10）：目标账号的等级药丸 + 完整昵称（含 emoji）
+  + 冒号从该账号真图抠图贴回，不能只写账号名；**正文只用 LLM 生成的句子库**，不再采样直播评论。
+- **效果图要真实跑**（2026-12-10 用户两次纠正）：方案/报告里的效果图必须是渲染器实际输出
+  （真实录屏帧 + 重画 + 绿框 + 实际编码写出的 JPEG），不能拿 CSS/HTML 模拟版式充数；
+  文档里同时给全图缩略和行放大，标清原行 → 重画后的对照与所用参数。
 - 说中文；代码注释、日志、自检输出都用中文。
 - **前端/服务 spec 拆三件**（2026-11-29 用户定）：`spec/_导航地图.md`（页面清单、跳转关系、优先级）、
   `spec/_公共规范.md`（色板、字体、间距、布局、组件规则）、`spec/XX-页面名.md`（信息结构、字段、
@@ -51,6 +59,15 @@
 
 ## Learnings（项目经验）
 
+- **补图任务服务器不要共享 SQLite**（2026-12-06）：`.168` 用本地 worker 直连 DB；
+  其他机器用 `scripts/supplement_agent.py` 走中心 HTTP（`X-Executor-Token` 的
+  claim/progress/upload/callback），产物 tar.gz 上传回中心 `supplement-runs/<plan_id>`。
+  两台机器没有共享目录，claim 要随包下发 `supplement-plans/<plan_id>/targets_*.json`。
+  内网入口用 nginx `server_name <内网IP>` + `allow <任务机>; deny all;`，不要把 8765
+  直接 bind 到公网。
+- **`--only` 必须写成 `--only=<value>`**：账号目录名可能以 `-` 开头（`-风--12`、
+  `-YCY-L-5`），`--only <value>` 会被 argparse 当成新选项，expand 直接 exit=2。
+
 - **撞库标记图本地校验口径**：命中图 = 交付图原样副本（文件名/账号目录不变），可按
   `(场次,平台,账号目录,文件名)` 回查交付 manifest；但约 7% 命中是 `render.py` 从视频现补的
   （账号目录与交付树不同、没有 manifest），未命中图也全是现补的 ⇒ 这部分保持人工，不要用
@@ -60,6 +77,9 @@
   同 sha256 副本（实测 16,015 = 16,015），撞库标记图 98% 与交付图重复。上传前按 sha256 去重，
   不要按目录镜像。缩略图 w=240 WebP 实测 20.2 KB（原图 171.2 KB）；720 反而 156.9 KB
   （原图宽只有 590，放大不省）。OSS 桶 `static-cantotimes-com`（cn-beijing）。
+- **CDN 不能现场缩放**（2026-12-09 实测）：`static.cantotimes.com` 的缓存键忽略查询参数，
+  `?x-oss-process=image/resize,w_240` 经 CDN 返回原图字节（直连 OSS 才生效）。审图缩略图
+  必须预生成成独立对象（`review-thumbs/`）再走 CDN；`REVIEW_CDN_BASE` 为空时保持服务直出。
 - **审图三类图与审核粒度**（2026-11-29 用户定）：交付 16,015 项 + 撞库标记图 14,875 项
   （命中 13,587 / 未命中 1,288）+ 训练复核 3,989 条横条 = **34,879 项**；去重后 20,269 个对象。
   审核记录必须挂 `item_id`（source + unit），不能挂 sha256：同一张图在交付视图问「图对不对」、
@@ -897,3 +917,170 @@
 - 渲染、宽度规划、字号拟合必须用**同一个字重**：`draw_text.load_font(size, weight)`、
   `replace_username(profile=…)`、`batch_body(platform=…)`、expand 的
   `fit_font_size_for/expected_width/calibrate_width_k` 都走 profile.weight。
+
+## Learnings 追加（2026-12-05 生成审图数据的录屏映射）
+
+- **OSS 录屏根是 `<场次>/<平台>/<直播场>/<文件>`，跨天场次是 `<父场次>/<日期>/...`**
+  （如 `2026-0930-1006《全球车的中国路》/10.01/快手/`）。`summary.json` 里的旧路径
+  没有场次信息，映射必须按 run 的 `(场次,平台)` 回查，不能只靠路径尾部。
+- `_live` / `_rot0` 是裁后文件，可按文件名里的 `<HH-MM>-<HH-MM>` 区间回找原录屏；
+  `_upright` / `_rot180` 旋转过，坐标/宽高都变，**不能**拿原录屏顶替。
+- **跑 `livepipe.dataset review` 必须显式指定带 cv2 的解释器**：work1 系统 `python3`
+  和 `.venv-review` 都没有 cv2，只有 `/root/miniconda3/envs/livemonitor/bin/python`
+  有；配置项 `REVIEW_DATASET_REVIEW_PYTHON`，不要依赖 PATH。
+- **goofs 上 `_run_dir_for` 只探 `seg*/comments.jsonl`**：`all_users_*` 下有成百上千
+  账号目录，逐个 `is_file()` 会让一次生成卡几分钟。
+- 用户口径：生成审图数据**任一录屏缺失整批 blocked**，不自动跳过、不产部分数据集；
+  缺失段落要在页面展开列出，便于取消对应场次或补录屏。
+
+## Learnings 追加（2026-12-05 返修落地）
+
+- **用户要的是真实审图台页面，不是独立原型**：返修功能必须挂在现有审图 tab 里，
+  复用顶部「场次 → 时间 → 平台 → 帐户」和审图员/管理员权限；独立 HTML 只能当历史方案。
+- **切字/贴边的根因是取帧时机**：评论滚到面板顶部渐隐带才取帧。返修首选 re-time
+  换到评论还在面板下部（y1 > fade_bottom）的帧；扩边/内缩只是换帧失败后的兜底。
+- **返修后不是直接 pass**：执行成功删除 review 让图回 pending；交付导出必须排除 reject，
+  且返修 done 的图要等人工 pass 才回交付池（export 查询加了 rework pending 闸门）。
+- **本地执行器不硬造**：只做同账号同内容干净帧替换；找不到干净帧、marker miss 的
+  rerender、补图 resynth 一律 manual/外部执行器，页面不能把 manual 显示成 done。
+- **撞库命中副本不重复返修**：创建计划时自动带交付同图，标记图 sync；moved 交付图
+  先 restore 再不通过库回写，需同时更新 manifest 的 roi/content/t/seg。
+
+## Learnings 追加（2026-12-05 部署 review_service 时的 livepipe 版本偏差）
+
+- **review_service 的生成命令依赖 livepipe CLI 参数时，部署清单必须同时同步 livepipe**：
+  2026-12-05 新代码生成 `--video-map`，但 work1 的 livepipe 还在 `2840dad`，参数只存在于
+  本地未提交改动，任务启动即 `exit 2 / unrecognized arguments`。
+- 验证方式：用失败任务保存的完整 `command` 在服务 cwd 下执行 `command + " --help"`，
+  exit 0 即 argparse 能认全部参数，不用真跑一遍。
+
+## Learnings 追加（2026-12-05 生成任务必须脱离服务 cgroup）
+
+- **本地执行器不能用服务内子进程跑长任务**：systemd 停止 review-service 时默认
+  `KillMode=control-group`，会把 cgroup 内所有子进程一起 SIGTERM（任务显示
+  `exit -15`）。长任务一律 `systemd-run` 起独立 transient unit（`review-gen-<job_id>`），
+  stdout/stderr 用 `StandardOutput=append:<job log>` 续写同一份日志。
+- 服务启动要对账：查 unit 的 `ActiveState/Result/ExecMainStatus`。`active` → 继续
+  监视；`inactive+success+0` → done；其他 → failed `exit N`。unit 不存在（LoadState
+  not-found）说明是旧版子进程任务，标中断。
+- 进度条需要进程自己发结构化进度：`[prepare]/[scan]/[draw] x/y`；前端从日志尾部
+  解析最新一行即可，不必新增接口。
+
+## Preferences 追加（2026-12-07 补图：新 plan 自动补缺 + 产出保留）
+
+- **新 plan 一律「首轮 body-only + 自动补缺」**：真实账号不要再用 expand 抽片；
+  首轮就用目标自己的交付图只换正文，剩余缺口由服务端自动轮次补齐。expand 只在
+  历史计划/手动脚本里保留。
+- **补图产出按场次+平台只留最近 2 个 plan**：磁盘太大（本地 6.7G），旧 plan 的
+  `supplement-runs` 文件和 `<plan>__bodyonly*` 同级目录一起删；DB 结果行保留，
+  不要顺手删历史计划/审计。
+- **自动补缺的停止口径**：缺口补满、连续 2 轮无增长、或达到最大轮数就停；
+  不要为了“必须 100%”无限重排队。
+
+## Learnings 追加（2026-12-07 服务端 venv 依赖）
+
+- **review-service 的 `.venv-review` 不装 numpy/PIL**（Python 3.14，刻意保持轻）；
+  任何被 `review_service` import 的模块，顶层不能再 import `batch_produce` /
+  `draw_text` 这类出图依赖。只被 CLI 全流程用到的重依赖一律在函数内局部 import。
+- 生成补图计划只需要 `make_spec.generate_names`（纯 Python）；`--fit-corpus`
+  量素材才需要 numpy/PIL。以后新增服务端调用点也按这条边界检查导入链。
+
+## Learnings 追加（2026-12-07 goofys 防挂）
+
+- **每个长期挂 OSS 的机器都必须是 systemd 管的 goofys + swap + 健康探针**：手工 daemon
+  不会自动重启，也没有内存上限；goofys 内存缓慢涨到 ~1.5–2.9G 后 FUSE 读会进入
+  `request_wait_answer` 的 D 状态，`kill` 都杀不掉，直到挂载/请求恢复。
+- **健康探针不能同步 `timeout stat` 就完事**：FUSE D 状态的 `stat` 会让 `timeout` 也等下去。
+  把探针放后台写 done 文件，父进程最多等 25–30s；未完成就记一次失败，下一次 tick 再决定
+  是否 `fusermount3 -uz` + `systemctl --no-block restart`。
+- **RSS 阈值比等卡死更早**：fresh goofys ~15MB；1.8G 就主动重挂，能避开 2G 左右的卡死点。
+- **swap 要够**：goofys 涨内存时 swap 满会放大卡顿；work1 4G 满后加第二个 4G，
+  work2/work3 各 4G。安装脚本 `scripts/setup_goofys_protection.sh` 幂等，换机器直接跑。
+
+## Learnings 追加（2026-12-07 SQLite 长事务 vs 回调 worker）
+
+- **review-service 的 SQLite 写事务按「小批提交」设计**：`jev.local_verify_delivery`
+  曾整场（500-1000 条 review+audit）不 commit，锁住 DB 200s+，导致 work1 worker
+  `_claim` 崩溃、work2 agent 进度回调全部 timeout。凡是可能写入数百行的服务端函数，
+  都要每 20-50 行 `commit()` 一次，单次持锁控制在几秒。
+- **回调 worker 不能让 DB 锁把进程打死**：`_claim` / 进度写回 / `_finish` 对
+  `sqlite3.OperationalError` 必须 rollback + 退避重试；进程一崩，已 claim 的 job
+  就永远停在 running，`--wait` 也永远不结束。
+- **agent 上传成功但回调失败时优先物料化，不要重跑**：产出已在
+  `data/review-service/supplement-runs/<plan>`，按 `_collect_local_produced` 的
+  规则扫目录（account_key 去重编号、`fake` 限额）直接 `job_callback(done, produced)`
+  即可；必要时先把 job 从 failed 改回 running 再回调，能省几十分钟渲染。
+- **僵尸 job 用 `supplement.job_callback` 标 failed，不要裸 SQL UPDATE**：
+  callback 会同时更新 plan 状态、写审计，重排队时 `queue_one` 能自然接上。
+- **导出进行中不要重启 review-service**：启动时的 `delivery.fail_stale_exports`
+  会把外部脚本进程里正在跑的导出标成「服务重启，导出中断」。要重启就等导出
+  进程退出，或先停导出。
+- **fake_total=0 的 plan 不该入队**：真实图已满足目标时 `build_commands` 为空，
+  `request_run` 现在直接记 done；否则执行器只会回 `commands_json 为空`。
+  其它 build_commands 为空的情况（账号/语料不足）返回 409 `no_commands`。
+
+## Preferences 追加（2026-12-07 训练任务让路）
+
+- **补图批任务在跑时，`训练数据_20261205_v1` 不要全力跑**。它是 training job
+  `gen-28d51781eb8d`（unit `review-gen-gen-28d51781eb8d.service`，内部是
+  `livepipe.dataset review`）。限流方式：`systemctl set-property
+  review-gen-<job_id>.service CPUQuota=25%`；**不要 kill**，保留进度，
+  需要时可以改回 100% 或 `CPUQuota=` 清空。
+
+## Learnings 追加（2026-12-08 JEV 训练图标记）
+
+- **冒号前的表情不算正文表情**：昵称里/冒号前的表情（如「七猫🐱」「派大星星☆」）
+  不需要黄色表情框，也不算漏框；只有冒号之后的正文表情才需要黄框。
+- **冒号框是包住冒号的小竖框**；最外圈大框是评论框，颜色可能接近青色/蓝色
+  （PALETTE 含 `(0,220,200)`、`(64,200,255)`），不能按颜色判断，按大小/位置判断。
+- **正文只有表情或为空是正常评论**（如只有 5 个👍）；此时灰色文本框可能只覆盖昵称，
+  属正常。低置信（<0.5）时不要猜 reject，应转 review/人工。
+- **顶部黑条标题只能用来查「黑条内部是否拼了两条评论」**：标题由 `_strip` 生成
+  `"{unit.i} 昵称: 正文"`，正文会截断到 34 字、末尾可能附 `[表情]` 清单，且会与下方
+  评论框重复展示同一条评论——这些「标题与框内不完全一致」都是正常的，不能判 reject。
+  只有黑条内部出现**两个不同昵称各自跟着冒号和正文**才是单元合并错误。用「标题/框
+  不一致」问 noul 会大量误报（v10 实测 187/1000 ≥0.6，47 张 reject 只有 title_merge
+  一个标记，抽查是正常横条）。
+- **黑条只覆盖左侧一段，黑条上方/右侧露出的文字是底层截屏里的相邻评论**（`_strip`
+  的 `cap_h`/`pad` 会把上一条评论带进裁切）。这些文字不是标注标题、也不是第二条
+  评论；提示词必须明确让模型只看黑条内部。12-30/09-06/8--05/8--02/18-00 五张误拒
+  都是这个原因（部分叠加 text_faded 误判）。
+- **白字叠在视频背景上、清晰可读不算淡出/发灰**；只有明显半透明、被遮挡到看不清
+  才是缺陷。
+- **正文只有表情时**：评论框右侧空白、灰色文本框只覆盖昵称都正常；但表情本身没有黄框仍算漏框（实测 noul 0.96）。
+- **低置信 reject 不要自动拒**：JEV 在 conf<0.5 时 reject/pass 会翻转，应转 manual/人工，不要按 suggest_reject 处理。
+
+## Learnings 追加（2026-12-08 TypeSafe 图片额度）
+- **TypeSafe/JEV 的图片与长上下文请求受套餐限制**：同一个 key 在当天连续跑了
+  v4/v9/v10 各 1000 张 + 423 张原因分析后，后续图片请求返回
+  `402 payment_required`（"images, Box and long context — unlocked by any paid
+  plan"）。API 文档里的 $42/Btok 是按量价，不代表免费额度无限；批量校准前先确认
+  套餐/额度，或把验证集缩到几百张。
+- **不要在 shell 里内联 API key**（会被凭据物化策略拦截，也没必要）：
+  `review_service/.env` 已配置 `JEVMODEL_API_KEY`，用 `review_service.jev` 的
+  代码路径即可；临时探针可以 monkeypatch `jev._http_post` 抓原始响应，不打印 key。
+
+## Preferences 追加（2026-12-09 补图利用次数）
+
+- **同一个账户下，一张真图只能有 3 次利用**（2026-12-09 用户定）：「利用」= 拿这张
+  真图当底图再生成一张补图；真图本身出现在目录里不算一次利用。落地：
+  - 真实账号 body-only：`body_only_batch.py --max-base-reuse 3`（默认 3），
+    `i % len(images)` 造槽位时封顶 `3 × 真图数`，其余记 shortfall 交给 other_base；
+  - other_base / mock 账号：`batch_produce` 同名下每张底图本来就只用 1 次，
+    跨轮用满 3 次的底图由 `--used-bases` 登记挡住（`supplement.py` 从各轮
+    `manifest.json` 的 name+source 累计）；
+  - 验收扫描 `scripts/scan_delivery_frames.py` 按「同签名下补图 > 3 张」报超限。
+- 补图张数凑不够时，**宁可缺口也不超 3 次**；缺口继续走 other_base 换别人的底图。
+
+## Learnings 追加（2026-12-10 整行重画批量）
+
+- **整行重画的扫描安全靠「新画面签名」而不是槽位挑选**：读账号目录所有图的视频区 md5 作
+  avoid 集，成图渲染后算 md5，命中即弃、成图间再去重；每张替换图因此独占一个新画面组，
+  apply 的排序配对怎么排都不会触发「同画面补图 >3」或「序号连续」。
+- **交付真图可能是淡出态**：视频号/快手部分账号的整行（名字+正文+药丸）在截图时处于淡出，
+  名字亮度 58–95、正文 108–151。sprite 原样搬运后必须把正文也压到同样亮度，
+  否则「名字暗、正文纯白」很扎眼；`measure_body_color` 按真图正文亮像素测色。
+- **半透明气泡不能常量色填充**：擦除后要用邻域中值估本地底色回填，否则留下字形残影。
+- **服务器部署**：work1/work2 的系统 python3 没有 PIL，生产解释器是
+  `/root/miniconda3/envs/livemonitor/bin/python`；脚本里的 REPO 一律按 `__file__` 推导，
+  不要写死本机路径。
