@@ -14,7 +14,7 @@
   写入 11 个 zip，原包备份 `/home/puyu/retime2/backup5/`。
 - 校验：67/67 槽位字节与成图全等；账号内画面分组规则本地复算全过；`scan_delivery_frames.py`
   扫描 11 包：超 3 次 0 账号/0 张、连续 0 账号/0 张。`交付/` 与 `交付更新/` 11 包 md5 全等；
-  根 `交付.zip` 重打 68 条目 12,576,138,965B，testzip OK。
+  根 `交付.zip` 重打 68 条目 12,576,142,333B（zip CLI store，沿用原 flag=0/UTF-8 文件名），testzip OK。
 - 部署：两个脚本 + `bodies_llm_live.jsonl` 已同步 work1/work2 `/root/LiveMonitorMockScale`，
   用 `/root/miniconda3/envs/livemonitor/bin/python` 冒烟通过（系统 python3 没有 PIL）。
 - 🚀 未结：淡出态账号（激情M/提父了/艇芦韦/容夏）的重画行按真图同步压暗，比相邻行暗，

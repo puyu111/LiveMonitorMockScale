@@ -3251,8 +3251,9 @@
 - 校验：`/tmp/verify_round5.py` 逐槽比对 zip 内字节与成图 md5（67/67）、复算账号内画面分组
   规则（≤3、相邻序号）全过；`/tmp/scan11` 符号链接 11 包跑 `scan_delivery_frames.py`
   → over3 0/0、consec 0/0（修复前 10 账号/126 张、7 账号/23 张）。
-- 交付同步：11 包复制到 `交付更新/`（md5 全等）；`/tmp/build_root_zip.py` 按原条目顺序
-  store 模式重打根 `交付.zip`（68 条目、12,576,138,965B、testzip OK）。
+- 交付同步：11 包复制到 `交付更新/`（md5 全等）；根 `交付.zip` 按原条目顺序重打（68 条目、
+  12,576,142,333B）。首版用 Python zipfile 重打会把文件名写成 UTF-8 flag=0x800，为保证与旧包
+  一致（flag=0 + UTF-8 字节）改用 `zip -0 -@` 按原条目清单重建，`unzip -t` 通过。
 - 部署：两个脚本 + 139 条句库 scp 到 work1/work2 `/root/LiveMonitorMockScale`；两机系统
   python3 无 PIL，正确解释器是 `/root/miniconda3/envs/livemonitor/bin/python`，`--help` 冒烟通过。
 - 🚀 未结：淡出态四账号的重画行比相邻行暗（忠实于该账号自己的交付图），是否要提亮待用户定。
